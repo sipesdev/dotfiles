@@ -94,7 +94,7 @@ qconsole, windowrules`. The API surface (the `hl` global, `hl.bind`, `hl.dsp.*`)
 `/usr/share/hypr/stubs/hl.meta.lua` — consult it before guessing API shape. This applies to
 `hyprctl dispatch` too: it evaluates its argument as Lua (`hyprctl dispatch 'hl.dsp.dpms("off")'`);
 classic hyprlang forms like `hyprctl dispatch dpms off` fail to parse on this build. Also present:
-`hypridle.conf`, `hyprlock.conf`, `hyprpaper.conf`, `wallpaper.sh`, `wallpapers/`.
+`hypridle.conf`, `hyprlock.conf`, `hyprpaper.conf`, `wallpapers/`.
 - `modules/qconsole.lua` — the Quake agent console: `SUPER+grave` toggles the dimmed special workspace
   `special:console`, seeded on first open with `agent --inline` (class `agent-console`). It is **tiled**
   and sized by the workspace's bottom gap (top half of the usable area), recomputed on monitor focus and
