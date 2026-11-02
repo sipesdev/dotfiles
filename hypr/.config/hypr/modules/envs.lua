@@ -24,9 +24,6 @@ hl.env("MOZ_ENABLE_WAYLAND", "1")
 hl.env("EDITOR", "emacsclient -t")
 hl.env("VISUAL", "emacsclient -t")
 
--- Electron / Chromium (Brave web apps, VS Code, etc.) → native Wayland
-hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
-
 -- Gaming: shared DXVK tuning for every Proton/Wine game -- login-phase copy
 -- lives in ~/.config/uwsm/env (see the dxvk package)
 hl.env("DXVK_CONFIG_FILE", os.getenv("HOME") .. "/.config/dxvk/dxvk.conf")
