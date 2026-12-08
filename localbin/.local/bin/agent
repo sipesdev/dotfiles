@@ -42,7 +42,8 @@ fi
 
 case "$harness" in
 claude)
-  cmd=(claude --permission-mode auto)
+  # --ide connects at startup when exactly one IDE serves the cwd, a no-op otherwise.
+  cmd=(claude --permission-mode auto --ide)
   [[ -n $prompt ]] && cmd+=(-- "$prompt")
   ;;
 codex)

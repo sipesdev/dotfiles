@@ -17,19 +17,20 @@ This is my personally managed dotfiles for my Arch Linux installation. It comes 
 - `qt`         → `~/.config/{qt5ct,qt6ct,Kvantum}`         (Kvantum matte-black for Qt5/Qt6)
 - `uwsm`       → `~/.config/uwsm/env`                      (login-phase env; activates the Qt theme)
 - `kitty`      → `~/.config/kitty`, `~/.config/xdg-terminals.list`  (matte-black terminal; JetBrainsMono Nerd Font)
-- `doom`       → `~/.config/doom`, `~/.local/share/applications/emacs.desktop`  (Doom Emacs private config + the matte-black theme built from the Kitty palette, and the launcher entry that opens terminal Emacs; the framework itself is an untracked clone, see below)
+- `nvim`       → `~/.config/nvim`  (LazyVim config with the matte-black theme built from the Kitty palette; runs in herdr next to Claude Code and acts as its IDE)
 - `etc`        → `/etc/NetworkManager/conf.d` (root; applied by `make dns`, not stowed)
 
-Not stowed: `etc/` (root config, applied by `make dns`), `docs/` (`system-changes.md` records changes to untracked system files) and `tests/` (`make test` runs the pure-JS models behind the bar).
+Not stowed: `etc/` (root config, applied by `make dns`), `docs/` (`system-changes.md` records changes to untracked system files) and `tests/` (`make test` runs the pure-JS models behind the bar, the agent scripts and the Neovim helpers; `make nvim-check` exercises the live Neovim config).
 
 ## Deploy on a new machine
 ```sh
-sudo pacman -S --needed stow git adw-gtk-theme papirus-icon-theme kvantum kvantum-qt5 qt5ct qt6ct hyprland quickshell kitty emacs-wayland ripgrep fd
+sudo pacman -S --needed stow git adw-gtk-theme papirus-icon-theme kvantum kvantum-qt5 qt5ct qt6ct hyprland quickshell kitty neovim lazygit tree-sitter-cli npm unzip pyright rust-analyzer ripgrep fd
 git clone git@github.com:sipesdev/dotfiles.git ~/Projects/dotfiles
 cd ~/Projects/dotfiles && bash install.sh   # or: make stow
 make dns                                    # root: Cloudflare DNS for every connection (etc/NetworkManager/conf.d/20-dns.conf)
-git clone --depth 1 https://github.com/doomemacs/core ~/.config/emacs && ~/.config/emacs/bin/doom install --no-env   # Doom framework (untracked); uses the stowed ~/.config/doom
-make emacs-setup                            # enable the Emacs daemon (systemd user unit); it starts with the first Hyprland login
+paru -S csharp-ls                           # AUR: the C# language server, run from PATH; its dotnet dependency is what Mason's csharpier needs
+                                            # (needs an AUR helper such as paru installed first, or build csharp-ls with makepkg)
+make nvim-bootstrap                         # first run only: install the lockfile's plugins, Mason tools and treesitter parsers
 ```
 
 `make dns` installs the NetworkManager global-DNS override (`1.1.1.1` / `1.0.0.1`, overriding
