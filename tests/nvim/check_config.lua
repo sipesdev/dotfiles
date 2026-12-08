@@ -240,6 +240,33 @@ for _, lang in ipairs({ "c_sharp", "gitcommit", "qmljs" }) do
   end)
 end
 
+-- neo-tree -----------------------------------------------------------------------------------------------
+-- Hidden (filtered) items show by default: the state H toggles to. The state below is the filesystem source's,
+-- built from neo-tree's defaults merged with the lazy spec opts; it is what the tree renders from and what H
+-- (toggle_hidden) flips.
+
+local function neotree_filtered_items()
+  require("lazy").load({ plugins = { "neo-tree.nvim" } })
+  local state = require("neo-tree.sources.manager").get_state("filesystem")
+  if not (state and state.filtered_items) then
+    error("neo-tree's filesystem state has no filtered_items: " .. vim.inspect(state and state.filtered_items), 0)
+  end
+  return state.filtered_items
+end
+
+check("neo-tree shows hidden (filtered) items by default: filesystem.filtered_items.visible is true", function()
+  eq(neotree_filtered_items().visible, true)
+end)
+
+check("neo-tree still filters dotfiles, so H toggles them: filesystem.filtered_items.hide_dotfiles is true", function()
+  eq(neotree_filtered_items().hide_dotfiles, true)
+end)
+
+check('neo-tree H is still "toggle_hidden"', function()
+  require("lazy").load({ plugins = { "neo-tree.nvim" } })
+  eq(require("neo-tree").ensure_config().filesystem.window.mappings.H, "toggle_hidden")
+end)
+
 -- Runner -------------------------------------------------------------------------------------------------
 
 local function out(line)
