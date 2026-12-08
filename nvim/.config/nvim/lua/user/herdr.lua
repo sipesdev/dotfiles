@@ -76,9 +76,14 @@ function M.focus_claude()
   return herdr({ "agent", "focus", pane_id }) ~= nil
 end
 
--- Routes this pane's plain right-clicks to "pane" (this Neovim) or back to "herdr" (its own menu). Silent:
--- returns false outside herdr, inside a nested Neovim :terminal (it inherits HERDR_PANE_ID), when herdr
--- cannot run, or when it exits non-zero. Raises on any other target, before looking at the environment.
+-- True once this process has routed its pane's right-clicks to itself, so it releases only what it claimed
+-- (VimLeavePre also fires in headless runs and in a Neovim started by a parent's :! or system()).
+local claimed = false
+
+-- Routes this pane's plain right-clicks to "pane" (this Neovim) or back to "herdr" (its own menu). The
+-- "herdr" release only happens for a pane this process claimed. Silent: returns false outside herdr, inside
+-- a nested Neovim :terminal (it inherits HERDR_PANE_ID), on a release without a claim, when herdr cannot
+-- run, or when it exits non-zero. Raises on any other target, before looking at the environment.
 function M.route_right_click(target)
   if target ~= "pane" and target ~= "herdr" then
     error(("route_right_click: target must be 'pane' or 'herdr', got %s"):format(vim.inspect(target)), 2)
@@ -88,12 +93,19 @@ function M.route_right_click(target)
   if pane_id == nil or pane_id == "" or vim.env.NVIM then
     return false
   end
+  if target == "herdr" and not claimed then
+    return false
+  end
 
   local ok, result = pcall(function()
     return vim.system({ "herdr", "pane", "input", "--pane", pane_id, "--right-click", target }, { text = true })
       :wait(1000)
   end)
-  return ok and result.code == 0
+  if not (ok and result.code == 0) then
+    return false
+  end
+  claimed = target == "pane"
+  return true
 end
 
 return M

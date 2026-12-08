@@ -293,9 +293,10 @@ are `import`ed in `lua/config/lazy.lua`; every override or addition is one file 
   (helper `route_right_click` in `lua/user/herdr.lua`, autocmds in `lua/plugins/menu.lua`, augroup
   `user_herdr_right_click`) and gives the pane back with `--right-click herdr` on `VimSuspend` and
   `VimLeavePre` (`VimResume` claims it again); right-clicking the pane frame still opens herdr's menu, and
-  shells and other panes keep it. `UIEnter` means headless runs never touch herdr, and a Neovim inside another
-  Neovim's `:terminal` (`$NVIM` set) leaves herdr alone. If Neovim dies without `VimLeavePre` its pane keeps
-  the passthrough: `herdr pane input --current --right-click herdr` restores it.
+  shells and other panes keep it. Neovim hands back only a pane it claimed, so headless runs (bootstrap,
+  `nvim-check`) and a Neovim started from `:!` or `system()` (which do not set `$NVIM`) never touch herdr;
+  a Neovim in another Neovim's `:terminal` (`$NVIM` set) never claims. If Neovim dies without `VimLeavePre`
+  its pane keeps the passthrough: `herdr pane input --current --right-click herdr` restores it.
 - **Git.** lazygit on `<leader>gg` (LazyVim's default; its graph and Worktrees tab), Neogit on `<leader>gn`
   (`graph_style = "kitty"`), `<leader>gN` for the all-branches commit graph and `<leader>gw` for the worktree
   popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua

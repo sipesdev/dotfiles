@@ -29,6 +29,7 @@ git clone git@github.com:sipesdev/dotfiles.git ~/Projects/dotfiles
 cd ~/Projects/dotfiles && bash install.sh   # or: make stow
 make dns                                    # root: Cloudflare DNS for every connection (etc/NetworkManager/conf.d/20-dns.conf)
 paru -S csharp-ls                           # AUR: the C# language server, run from PATH; its dotnet dependency is what Mason's csharpier needs
+                                            # (needs an AUR helper such as paru installed first, or build csharp-ls with makepkg)
 make nvim-bootstrap                         # first run only: install the lockfile's plugins, Mason tools and treesitter parsers
 ```
 
