@@ -1,0 +1,49 @@
+#!/bin/bash
+# ide-wait -- block until a Claude Code IDE server serves a directory.
+#
+#   ide-wait <dir> [timeout_seconds]
+#
+# An IDE integration (the Neovim plugin, an editor extension) advertises itself with a lock file,
+# ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/ide/<port>.lock, whose JSON lists its .workspaceFolders and
+# its .pid. A lock matches when it lists <dir> (as given or as its realpath) and that pid is
+# alive; unreadable or malformed locks are skipped. Polls every 0.2 s.
+#
+# Exit 0 on a match, 1 on timeout (default 10 s, fractions allowed), 2 on a usage error. Silent
+# otherwise, so callers branch on the exit status.
+
+set -euo pipefail
+
+usage() {
+  echo "usage: ide-wait <dir> [timeout_seconds]" >&2
+  exit 2
+}
+
+(($# >= 1 && $# <= 2)) || usage
+dir=$1
+timeout=${2:-10}
+[[ $timeout =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage
+
+real=$(realpath -- "$dir" 2>/dev/null) || real=$dir
+lock_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/ide
+
+# True when some lock lists the directory and names a live pid.
+served() {
+  local lock pid
+  for lock in "$lock_dir"/*.lock; do
+    [[ -f $lock ]] || continue
+    pid=$(jq -r --arg a "$dir" --arg b "$real" '
+      select((.workspaceFolders | type) == "array" and (.workspaceFolders | any(. == $a or . == $b)))
+      | .pid | numbers' "$lock" 2>/dev/null) || continue
+    [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# Microseconds, integer arithmetic: EPOCHREALTIME is "seconds.micro" in the current locale's radix.
+now_us() { local t=${EPOCHREALTIME/[.,]/}; echo "$t"; }
+
+deadline=$(($(now_us) + $(awk -v t="$timeout" 'BEGIN { printf "%d", t * 1000000 }')))
+while ! served; do
+  (($(now_us) < deadline)) || exit 1
+  sleep 0.2
+done
