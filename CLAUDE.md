@@ -337,13 +337,6 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   (`filesystem.filtered_items.visible = true`, the state `H` toggles to): dotfiles and gitignored files
   appear dimmed, and `H` hides them.
 - **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
-  publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
-  sit outside every stow package.
-- **Editor.** `EDITOR` / `VISUAL` are `nvim` (login copy in `uwsm/env`, in-session copy in `modules/envs.lua`),
-  so `git commit` and the `.zsh_agents` editor panes open it. `SUPER+SHIFT+E` runs `kitty --class nvim nvim`;
-  the launcher's Neovim entry is the vendor `nvim.desktop` (`Terminal=true`, so `uwsm-app` finds Kitty
-  through `xdg-terminals.list`).
-
   (`$XDG_RUNTIME_DIR/discord-ipc-0`) and shows the file and workspace name, no buttons; it is cleared when
   Neovim exits. Vesktop is not autostarted and cord's reconnect is off by default, so `plugins/discord.lua`
   turns it on (5 s interval).
@@ -351,6 +344,13 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   (`nvim --clean -l`) with the other suites; `make nvim-check` runs
   `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
   throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
+  publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
+  sit outside every stow package.
+- **Editor.** `EDITOR` / `VISUAL` are `nvim` (login copy in `uwsm/env`, in-session copy in `modules/envs.lua`),
+  so `git commit` and the `.zsh_agents` editor panes open it. `SUPER+SHIFT+E` runs `kitty --class nvim nvim`;
+  the launcher's Neovim entry is the vendor `nvim.desktop` (`Terminal=true`, so `uwsm-app` finds Kitty
+  through `xdg-terminals.list`).
+
 ## Helper scripts (`localbin/`)
 - `backlight` — the only writer of the panel backlight: `get` / `set N` (linear, 0-100 of the safe
   range; the Display drawer), `up` / `down` (the brightness keys; exponential steps as before),
