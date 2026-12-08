@@ -4,13 +4,13 @@ local M = {}
 -- agents is `herdr agent list`'s .result.agents. Among the claude agents: one in tab_id (preferring this
 -- cwd), else one in this cwd. Returns its pane_id.
 function M.pick_claude_pane(agents, tab_id, cwd)
-  local in_tab, in_cwd = {}, {}
+  local in_tab, claudes = {}, {}
   for _, entry in ipairs(agents or {}) do
     if entry.agent == "claude" then
       if tab_id and entry.tab_id == tab_id then
         table.insert(in_tab, entry)
       end
-      table.insert(in_cwd, entry)
+      table.insert(claudes, entry)
     end
   end
 
@@ -22,7 +22,7 @@ function M.pick_claude_pane(agents, tab_id, cwd)
   if in_tab[1] then
     return in_tab[1].pane_id
   end
-  for _, entry in ipairs(in_cwd) do
+  for _, entry in ipairs(claudes) do
     if entry.cwd == cwd then
       return entry.pane_id
     end
