@@ -98,7 +98,7 @@ end)
 
 -- Options ------------------------------------------------------------------------------------------------
 
-check("relativenumber is off (absolute line numbers, as in Doom)", function()
+check("relativenumber is off (absolute line numbers)", function()
   eq(vim.o.relativenumber, false)
 end)
 
