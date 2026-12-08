@@ -7,7 +7,18 @@ local function separator()
   return { name = "separator" }
 end
 
--- ctx = { ft = string, has_lsp = boolean, visual = boolean }. Returns nvzone/menu's built-in tree menu
+-- The methods behind the gated LSP items; open_at_mouse probes only these.
+local GATED_METHODS = {
+  "textDocument/definition",
+  "textDocument/implementation",
+  "textDocument/typeDefinition",
+  "textDocument/references",
+  "textDocument/rename",
+  "textDocument/codeAction",
+}
+
+-- ctx = { ft = string, has_lsp = boolean, visual = boolean, supports = table|nil }, supports being a set of
+-- the LSP methods some attached client supports (nil = none). Returns nvzone/menu's built-in tree menu
 -- name for neo-tree, else a list of { name, cmd, rtxt } / separator items.
 function M.items(ctx)
   if ctx.ft == "neo-tree" then
@@ -20,24 +31,33 @@ function M.items(ctx)
   end
 
   if ctx.has_lsp then
-    add("Go to Definition", "gd", function()
+    local supports = ctx.supports or {}
+    -- Each method-gated item shows only when an attached client supports its method.
+    local function add_gated(method, name, rtxt, cmd)
+      if supports[method] then
+        add(name, rtxt, cmd)
+      end
+    end
+
+    add_gated("textDocument/definition", "Go to Definition", "gd", function()
       Snacks.picker.lsp_definitions()
     end)
-    add("Go to Implementation", "gI", function()
+    add_gated("textDocument/implementation", "Go to Implementation", "gI", function()
       Snacks.picker.lsp_implementations()
     end)
-    add("Go to Type Definition", "gy", function()
+    add_gated("textDocument/typeDefinition", "Go to Type Definition", "gy", function()
       Snacks.picker.lsp_type_definitions()
     end)
-    add("Find References", "gr", function()
+    add_gated("textDocument/references", "Find References", "gr", function()
       Snacks.picker.lsp_references()
     end)
-    add("Rename Symbol", "<leader>cr", function()
+    add_gated("textDocument/rename", "Rename Symbol", "<leader>cr", function()
       vim.lsp.buf.rename()
     end)
-    add("Code Actions", "<leader>ca", function()
+    add_gated("textDocument/codeAction", "Code Actions", "<leader>ca", function()
       vim.lsp.buf.code_action()
     end)
+    -- Not method-gated: LazyVim.format also formats through conform.
     add("Format Document", "<leader>cf", function()
       LazyVim.format({ force = true })
     end)
@@ -68,6 +88,20 @@ function M.items(ctx)
   return items
 end
 
+-- The gated LSP methods that any client attached to buf supports, as a set.
+local function supported_methods(buf)
+  local supports = {}
+  for _, method in ipairs(GATED_METHODS) do
+    for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+      if client:supports_method(method, buf) then
+        supports[method] = true
+        break
+      end
+    end
+  end
+  return supports
+end
+
 -- Opens the menu at the mouse. Normal mode first moves the cursor to the click; visual mode leaves Visual
 -- mode instead, which sets '< and '> to the selection so Send/Cut/Copy (and their gv) see it.
 function M.open_at_mouse(visual)
@@ -84,6 +118,7 @@ function M.open_at_mouse(visual)
     ft = vim.bo[buf].filetype,
     has_lsp = #vim.lsp.get_clients({ bufnr = buf }) > 0,
     visual = visual,
+    supports = supported_methods(buf),
   }
   require("menu").open(M.items(ctx), { mouse = true })
 end

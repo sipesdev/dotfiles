@@ -84,11 +84,26 @@ if not ok then
 end
 local loaded_by_require = loaded_plugins()
 
+-- Each method-gated LSP item and the method a client must support for it to show. Format Document is not
+-- gated: it goes through LazyVim.format/conform, so it shows whenever a client is attached.
+local GATED = {
+  { "Go to Definition", "textDocument/definition" },
+  { "Go to Implementation", "textDocument/implementation" },
+  { "Go to Type Definition", "textDocument/typeDefinition" },
+  { "Find References", "textDocument/references" },
+  { "Rename Symbol", "textDocument/rename" },
+  { "Code Actions", "textDocument/codeAction" },
+}
+local FULL = {}
+for _, gated in ipairs(GATED) do
+  FULL[gated[2]] = true
+end
+
 local CTXS = {
-  { ft = "lua", has_lsp = true, visual = false },
+  { ft = "lua", has_lsp = true, visual = false, supports = FULL },
   { ft = "lua", has_lsp = false, visual = false },
   { ft = "lua", has_lsp = false, visual = true },
-  { ft = "lua", has_lsp = true, visual = true },
+  { ft = "lua", has_lsp = true, visual = true, supports = FULL },
 }
 
 local function names(items)
@@ -106,8 +121,8 @@ local function by_name(items)
   return map
 end
 
-test("lsp buffer, normal mode: LSP actions, separator, Paste, separator, Add File to Claude", function()
-  eq(names(M.items({ ft = "lua", has_lsp = true, visual = false })), {
+test("lsp buffer supporting every method, normal mode: LSP actions, separator, Paste, separator, Add File", function()
+  eq(names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = FULL })), {
     "Go to Definition",
     "Go to Implementation",
     "Go to Type Definition",
@@ -139,7 +154,7 @@ test("no lsp, visual mode: Send Selection to Claude, Cut, Copy come before Paste
 end)
 
 test("lsp buffer, visual mode: the LSP group and its separator come before the selection items", function()
-  eq(names(M.items({ ft = "lua", has_lsp = true, visual = true })), {
+  eq(names(M.items({ ft = "lua", has_lsp = true, visual = true, supports = FULL })), {
     "Go to Definition",
     "Go to Implementation",
     "Go to Type Definition",
@@ -175,7 +190,7 @@ test("every non-separator item has a function cmd", function()
 end)
 
 test("rtxt shows the keymap of each LSP and Claude item", function()
-  local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = true }))
+  local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = true, supports = FULL }))
   local expected = {
     { "Go to Definition", "gd" },
     { "Go to Implementation", "gI" },
@@ -228,7 +243,7 @@ test("LSP items call the Snacks pickers, vim.lsp.buf.rename and LazyVim.format",
   vim.lsp.buf.rename = record("vim.lsp.buf.rename")
 
   local ok, err = pcall(function()
-    local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = false }))
+    local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = false, supports = FULL }))
     for _, case in ipairs({
       { "Go to Definition", "Snacks.picker.lsp_definitions" },
       { "Go to Implementation", "Snacks.picker.lsp_implementations" },
@@ -252,6 +267,64 @@ test("LSP items call the Snacks pickers, vim.lsp.buf.rename and LazyVim.format",
   if not ok then
     error(err, 0)
   end
+end)
+
+-- LSP items gated on what the attached clients support
+
+local NON_LSP = { "Paste", "separator", "Add File to Claude" }
+
+test("a client without textDocument/implementation (pyright) drops Go to Implementation, rest in order", function()
+  local supports = vim.deepcopy(FULL)
+  supports["textDocument/implementation"] = nil
+  eq(names(M.items({ ft = "python", has_lsp = true, visual = false, supports = supports })), {
+    "Go to Definition",
+    "Go to Type Definition",
+    "Find References",
+    "Rename Symbol",
+    "Code Actions",
+    "Format Document",
+    "separator",
+    "Paste",
+    "separator",
+    "Add File to Claude",
+  }, "item names")
+end)
+
+test("each gated LSP item shows exactly when its own method is supported", function()
+  local bad = {}
+  for _, gated in ipairs(GATED) do
+    local got = names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = { [gated[2]] = true } }))
+    local want = vim.list_extend({ gated[1], "Format Document", "separator" }, NON_LSP)
+    if not vim.deep_equal(got, want) then
+      table.insert(bad, ("only %s: expected %s, got %s"):format(gated[2], vim.inspect(want), vim.inspect(got)))
+    end
+  end
+  eq(bad, {}, "method-to-item mismatches")
+end)
+
+test("has_lsp with an empty supports set shows only Format Document from the LSP block", function()
+  eq(
+    names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = {} })),
+    vim.list_extend({ "Format Document", "separator" }, NON_LSP),
+    "item names"
+  )
+end)
+
+test("has_lsp with supports nil behaves like an empty supports set", function()
+  eq(
+    names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = nil })),
+    vim.list_extend({ "Format Document", "separator" }, NON_LSP),
+    "item names"
+  )
+end)
+
+test("has_lsp false shows no LSP items even with every method in supports", function()
+  eq(names(M.items({ ft = "lua", has_lsp = false, visual = false, supports = FULL })), NON_LSP, "normal mode")
+  eq(
+    names(M.items({ ft = "lua", has_lsp = false, visual = true, supports = FULL })),
+    { "Send Selection to Claude", "Cut", "Copy", "Paste", "separator", "Add File to Claude" },
+    "visual mode"
+  )
 end)
 
 -- open_at_mouse(true): the visual-mode right-click path
@@ -369,6 +442,46 @@ test("normal menu Paste puts the + register below the cursor line and leaves the
       "buffer after Paste"
     )
   end)
+end)
+
+test("open_at_mouse offers the LSP items that any attached client supports (the union)", function()
+  -- Two clients with disjoint support. Only supports_method is answered; the call itself is not checked.
+  local function client(id, methods)
+    return {
+      id = id,
+      name = "fake-" .. id,
+      stop = function() end,
+      supports_method = function(_, method)
+        return methods[method] == true
+      end,
+    }
+  end
+  local a = client(1, { ["textDocument/definition"] = true, ["textDocument/references"] = true })
+  local b = client(2, { ["textDocument/implementation"] = true })
+  local saved_get_clients = vim.lsp.get_clients
+  vim.lsp.get_clients = function()
+    return { a, b }
+  end
+  local ok, err = pcall(in_scratch_buffer, function(buf)
+    right_click_selection(buf, nil)
+    eq(names(opened[1].items), {
+      "Go to Definition",
+      "Go to Implementation",
+      "Find References",
+      "Format Document",
+      "separator",
+      "Send Selection to Claude",
+      "Cut",
+      "Copy",
+      "Paste",
+      "separator",
+      "Add File to Claude",
+    }, "item names")
+  end)
+  vim.lsp.get_clients = saved_get_clients
+  if not ok then
+    error(err, 0)
+  end
 end)
 
 if failed > 0 then
