@@ -1,7 +1,9 @@
 -- Headless checks for the VS Code style clipboard keys in the LazyVim config in nvim/.config/nvim
 -- (lua/config/keymaps.lua): Ctrl+C copies to and Ctrl+V pastes from the system clipboard (the "+" register) in
 -- Normal, Visual, Insert and Command-line mode, without taking Ctrl+Q, a buffer's own <C-c><C-c> or the keys
--- of a :terminal (lazygit, shells).
+-- of a :terminal (lazygit, shells). Also the mouse wheel in Normal mode: over an unfocused scroll-bound window (a
+-- side-by-side diff) it focuses that window first, so every scroll-bound window follows; elsewhere it scrolls the
+-- window under the pointer and leaves focus alone, as the default wheel does.
 --
 -- Run from the repo root inside the isolated env (XDG_CONFIG_HOME/nvim linked to nvim/.config/nvim, the
 -- XDG data/state/cache dirs and CLAUDE_CONFIG_DIR in a scratch dir), after tests/nvim/bootstrap.lua:
@@ -20,7 +22,8 @@
 --
 -- Most checks feed keys with nvim_feedkeys(..., "x"), which hands Neovim the whole sequence at once. The
 -- <C-c><C-c> check instead types its keys one at a time through the main loop, KEY_GAP_MS apart, because
--- whether a prefix mapping waits for the second key only shows when the keys arrive separately.
+-- whether a prefix mapping waits for the second key only shows when the keys arrive separately. The wheel checks
+-- send nvim_input_mouse() events and also wait for the main loop, the only place mouse input is handled.
 
 vim.env.HERDR_PANE_ID = nil
 vim.env.HERDR_TAB_ID = nil
@@ -316,6 +319,131 @@ check("<C-v> is not mapped in terminal mode (lazygit, shells)", function()
   unmapped("<C-v>", "t")
 end)
 
+-- Mouse wheel ------------------------------------------------------------------------------------------------
+-- Neovim syncs 'scrollbind' windows from the current window only, and the default wheel scrolls the window under
+-- the pointer without making it current, so a wheel over the unfocused side of a diff scrolled that side alone.
+
+-- How long a wheel event gets to be handled by the main loop.
+local WHEEL_SETTLE_MS = 200
+
+-- 300 numbered lines ("<prefix> 1" ...). `changed` replaces line 150, so two buffers with the same prefix differ
+-- in exactly one line and have the same line count: their scroll-bound toplines then match one for one.
+local function numbered(prefix, changed)
+  local lines = {}
+  for i = 1, 300 do
+    lines[i] = prefix .. " " .. i
+  end
+  if changed then
+    lines[150] = "changed"
+  end
+  return lines
+end
+
+-- A new tab page with two side-by-side windows on fresh scratch buffers holding `left` and `right`, the right
+-- one current. With `diff`, :diffthis in both (which sets 'scrollbind' and 'cursorbind') and folds off, so the
+-- 300 lines overflow the window instead of folding away. The runner closes the tab page after the check.
+local function side_by_side(left, right, diff)
+  vim.cmd("tabnew")
+  local lwin = vim.api.nvim_get_current_win()
+  local lbuf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(lbuf, 0, -1, false, left)
+  vim.api.nvim_win_set_buf(lwin, lbuf)
+  vim.cmd("rightbelow vsplit")
+  local rwin = vim.api.nvim_get_current_win()
+  local rbuf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(rbuf, 0, -1, false, right)
+  vim.api.nvim_win_set_buf(rwin, rbuf)
+  if diff then
+    for _, win in ipairs({ lwin, rwin }) do
+      vim.api.nvim_win_call(win, function()
+        vim.cmd("diffthis")
+      end)
+      vim.wo[win].foldenable = false
+    end
+  end
+  vim.api.nvim_set_current_win(rwin)
+  for _, win in ipairs({ lwin, rwin }) do
+    if vim.wo[win].scrollbind ~= diff then
+      error(
+        string.format("setup: 'scrollbind' is %s in a window that should have it %s", vim.wo[win].scrollbind, diff),
+        0
+      )
+    end
+  end
+  return lwin, rwin
+end
+
+local function topline(win)
+  return vim.fn.line("w0", win)
+end
+
+-- "left" / "right" / the id: which of the pair is current, for messages.
+local function current(lwin, rwin)
+  local win = vim.api.nvim_get_current_win()
+  return win == lwin and "left" or win == rwin and "right" or tostring(win)
+end
+
+-- One wheel notch, `dir` "down" or "up", with the pointer in the middle of `win`; returns once the main loop has
+-- handled it.
+local function wheel(dir, win)
+  local pos = vim.fn.win_screenpos(win)
+  local row = pos[1] - 1 + math.floor(vim.api.nvim_win_get_height(win) / 2)
+  local col = pos[2] - 1 + math.floor(vim.api.nvim_win_get_width(win) / 2)
+  vim.api.nvim_input_mouse("wheel", dir, "", 0, row, col)
+  sleep(WHEEL_SETTLE_MS)
+end
+
+check("diff: wheel down over the unfocused left window focuses it and the right one follows", function()
+  requires("<ScrollWheelDown>", "n")
+  local lwin, rwin = side_by_side(numbered("line", false), numbered("line", true), true)
+  wheel("down", lwin)
+  eq(current(lwin, rwin), "left", "current window")
+  local top = topline(lwin)
+  if top <= 1 then
+    error("left topline is " .. top .. ": the wheel did not scroll it", 0)
+  end
+  eq(topline(rwin), top, "right topline (left is " .. top .. ")")
+end)
+
+check("diff: wheel up over the unfocused left window focuses it and the right one follows", function()
+  requires("<ScrollWheelUp>", "n")
+  local lwin, rwin = side_by_side(numbered("line", false), numbered("line", true), true)
+  -- Scroll both sides down from the focused right window first; the keyboard keeps scroll-bound windows in step.
+  vim.cmd("normal! 40" .. vim.keycode("<C-e>"))
+  local start = topline(rwin)
+  if start <= 1 or topline(lwin) ~= start then
+    error(string.format("setup: after 40 CTRL-E the toplines are left %d, right %d", topline(lwin), start), 0)
+  end
+  wheel("up", lwin)
+  eq(current(lwin, rwin), "left", "current window")
+  local top = topline(lwin)
+  if top >= start then
+    error(string.format("left topline is %d, not above the starting %d: the wheel did not scroll it", top, start), 0)
+  end
+  eq(topline(rwin), top, "right topline (left is " .. top .. ")")
+end)
+
+check("no scrollbind: wheel down over the unfocused left window scrolls only it and keeps focus right", function()
+  local lwin, rwin = side_by_side(numbered("a", false), numbered("b", false), false)
+  wheel("down", lwin)
+  eq(current(lwin, rwin), "right", "current window")
+  local top = topline(lwin)
+  if top <= 1 then
+    error("left topline is " .. top .. ": the wheel did not scroll it", 0)
+  end
+  eq(topline(rwin), 1, "right topline")
+end)
+
+check("<ScrollWheelDown> / <ScrollWheelUp> are not mapped in visual mode (a focus change would end Visual)", function()
+  unmapped("<ScrollWheelDown>", "x")
+  unmapped("<ScrollWheelUp>", "x")
+end)
+
+check("<ScrollWheelDown> / <ScrollWheelUp> are not mapped in insert mode", function()
+  unmapped("<ScrollWheelDown>", "i")
+  unmapped("<ScrollWheelUp>", "i")
+end)
+
 -- Runner -----------------------------------------------------------------------------------------------------
 
 local function setup()
@@ -358,8 +486,10 @@ local function run()
   local failed = false
   for _, c in ipairs(checks) do
     ok, err = pcall(c.fn)
-    -- Back to Normal mode in a clean window whatever the check left behind.
+    -- Back to Normal mode in the first tab page's window, whatever the check left behind.
     vim.api.nvim_feedkeys(vim.keycode("<C-\\><C-n>"), "nx", false)
+    vim.cmd("silent! 1tabnext")
+    vim.cmd("silent! tabonly!")
     if not ok then
       out("FAIL - " .. c.name .. ": " .. tostring(err))
       failed = true

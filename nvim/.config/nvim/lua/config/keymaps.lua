@@ -10,3 +10,19 @@ vim.keymap.set("n", "<C-v>", '"+P', { desc = "Paste from clipboard" })
 vim.keymap.set("x", "<C-v>", '"+P', { desc = "Replace selection with clipboard" })
 vim.keymap.set("i", "<C-v>", "<C-r><C-o>+", { desc = "Paste from clipboard" })
 vim.keymap.set("c", "<C-v>", "<C-r>+", { desc = "Paste from clipboard" })
+
+-- Neovim syncs 'scrollbind' windows only from the current window, but the wheel scrolls the window under the
+-- pointer, so over the unfocused side of a diff only that side moved. Focus a scroll-bound window first.
+local wheel_descs = {
+  ["<ScrollWheelDown>"] = "Scroll down (keeps diff sides in step)",
+  ["<ScrollWheelUp>"] = "Scroll up (keeps diff sides in step)",
+}
+for key, desc in pairs(wheel_descs) do
+  vim.keymap.set("n", key, function()
+    local winid = vim.fn.getmousepos().winid
+    if winid ~= 0 and winid ~= vim.api.nvim_get_current_win() and vim.wo[winid].scrollbind then
+      vim.api.nvim_set_current_win(winid)
+    end
+    vim.api.nvim_feedkeys(vim.keycode(key), "n", false)
+  end, { desc = desc })
+end
