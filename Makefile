@@ -51,6 +51,6 @@ nvim-bootstrap:
 
 nvim-check:
 	@d=$$(mktemp -d); trap 'rm -r "$$d"' EXIT; \
-	for t in check_config check_integrations check_lsp; do \
+	for t in check_config check_integrations check_keymaps check_lsp; do \
 		CLAUDE_CONFIG_DIR="$$d" nvim --headless -c "luafile tests/nvim/$$t.lua" || exit 1; \
 	done
