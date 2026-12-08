@@ -1,19 +1,25 @@
 -- Tests for user.menu: the right-click menu's item list. Building it is pure: the plugins it drives
--- (snacks, nvzone/menu, claudecode) are reached only inside the item closures.
+-- (snacks, nvzone/menu, claudecode) are reached only inside the item closures. The open_at_mouse tests
+-- drive the visual-mode right-click path against a stub menu and an in-memory clipboard.
 --
 -- Run from the repo root: nvim --clean -l tests/nvim/test_menu.lua
 package.path = "nvim/.config/nvim/lua/?.lua;" .. package.path
 
 -- Under --clean none of these plugins exist, so a build-time require would only fail as
 -- module-not-found. Stubbing them makes such a require succeed and show up in package.loaded,
--- which is what the purity test checks.
+-- which is what the purity test checks. The menu stub records every open(items, opts).
 local PLUGINS = { "snacks", "menu", "menu.utils", "claudecode" }
 local snacks = { picker = {} }
+local opened = {}
 package.preload.snacks = function()
   return snacks
 end
 package.preload.menu = function()
-  return { open = function() end }
+  return {
+    open = function(items, opts)
+      table.insert(opened, { items = items, opts = opts })
+    end,
+  }
 end
 package.preload["menu.utils"] = function()
   return { delete_old_menus = function() end }
@@ -21,6 +27,29 @@ end
 package.preload.claudecode = function()
   return {}
 end
+
+-- In-memory "+" and "*" registers, so Cut/Copy/Paste never reach the desktop clipboard (wl-copy).
+local clipboard = {}
+vim.g.clipboard = {
+  name = "test-memory",
+  copy = {
+    ["+"] = function(lines, regtype)
+      clipboard["+"] = { lines, regtype }
+    end,
+    ["*"] = function(lines, regtype)
+      clipboard["*"] = { lines, regtype }
+    end,
+  },
+  paste = {
+    ["+"] = function()
+      return clipboard["+"] or { {}, "v" }
+    end,
+    ["*"] = function()
+      return clipboard["*"] or { {}, "v" }
+    end,
+  },
+  cache_enabled = 0,
+}
 
 local failed = 0
 local function test(name, fn)
@@ -223,6 +252,123 @@ test("LSP items call the Snacks pickers, vim.lsp.buf.rename and LazyVim.format",
   if not ok then
     error(err, 0)
   end
+end)
+
+-- open_at_mouse(true): the visual-mode right-click path
+
+local LINES = { "line1", "line2", "line3", "line4", "line5" }
+
+-- Runs fn(buf) in a fresh scratch buffer holding LINES, with getmousepos() pointing at the current window.
+-- The stub menu's record, package.loaded, the clipboard and getmousepos are reset afterwards.
+local function in_scratch_buffer(fn)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local saved_getmousepos = vim.fn.getmousepos
+  local ok, err = pcall(function()
+    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, LINES)
+    vim.fn.getmousepos = function()
+      local win = vim.api.nvim_get_current_win()
+      return { winid = win, winrow = 1, wincol = 1, line = 1, column = 1, screenrow = 1, screencol = 1 }
+    end
+    fn(buf)
+  end)
+  vim.fn.getmousepos = saved_getmousepos
+  opened = {}
+  clipboard["+"], clipboard["*"] = nil, nil
+  for _, name in ipairs(PLUGINS) do
+    package.loaded[name] = nil
+  end
+  vim.api.nvim_buf_delete(buf, { force = true })
+  if not ok then
+    error(err, 0)
+  end
+end
+
+-- What a right-click on a selection does. Earlier selection: line 5, ended, so it is the previous visual
+-- area that `gv` from inside Visual mode would swap to. Current selection: lines 1-2 linewise, still in
+-- Visual mode when an x-mode mapping (like the plugin's <RightMouse>) calls open_at_mouse(true). The
+-- named item's cmd then runs straight away, the way nvzone/menu runs it on a click. Returns the mode and
+-- the '< '> rows right after open_at_mouse, and the buffer lines after the cmd.
+local function right_click_selection(buf, item_name)
+  local seen, inner_err = {}, nil
+  vim.cmd("normal! 5GV\27")
+  vim.keymap.set("x", "<Plug>(test-context-menu)", function()
+    local ok, err = pcall(function()
+      M.open_at_mouse(true)
+      seen.mode = vim.api.nvim_get_mode().mode
+      seen.marks = { vim.api.nvim_buf_get_mark(buf, "<")[1], vim.api.nvim_buf_get_mark(buf, ">")[1] }
+      eq(#opened, 1, "menu.open calls")
+      eq(opened[1].opts, { mouse = true }, "menu.open opts")
+      if item_name then
+        local item = by_name(opened[1].items)[item_name]
+        assert(item, item_name .. ": item missing from the visual menu")
+        item.cmd()
+      end
+    end)
+    if not ok then
+      inner_err = err
+    end
+  end, { buffer = buf })
+  vim.api.nvim_feedkeys(vim.keycode("1GVj<Plug>(test-context-menu)"), "x", false)
+  vim.cmd("normal! \27")
+  if inner_err then
+    error(inner_err, 0)
+  end
+  assert(seen.mode, "the x-mode mapping never ran: no Visual selection on lines 1-2")
+  seen.lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  return seen
+end
+
+test("open_at_mouse(true) leaves Visual mode with '< and '> on the current selection", function()
+  in_scratch_buffer(function(buf)
+    local seen = right_click_selection(buf, nil)
+    assert(
+      not vim.tbl_contains({ "v", "V", "\22" }, seen.mode:sub(1, 1)),
+      ("mode after open_at_mouse(true): expected to have left Visual mode, got %q"):format(seen.mode)
+    )
+    eq(seen.marks, { 1, 2 }, "'< and '> rows after open_at_mouse(true)")
+  end)
+end)
+
+test("visual menu Copy yanks the current selection into +, not the previous visual area", function()
+  in_scratch_buffer(function(buf)
+    local seen = right_click_selection(buf, "Copy")
+    eq(vim.fn.getreg("+"), "line1\nline2\n", "+ register")
+    eq(vim.fn.getregtype("+"), "V", "+ register type")
+    eq(seen.lines, LINES, "buffer after Copy")
+  end)
+end)
+
+test("visual menu Cut deletes the current selection into +, not the previous visual area", function()
+  in_scratch_buffer(function(buf)
+    local seen = right_click_selection(buf, "Cut")
+    eq(seen.lines, { "line3", "line4", "line5" }, "buffer after Cut")
+    eq(vim.fn.getreg("+"), "line1\nline2\n", "+ register")
+  end)
+end)
+
+test("visual menu Paste replaces the current selection with the + register", function()
+  in_scratch_buffer(function(buf)
+    vim.fn.setreg("+", { "pasted" }, "V")
+    local seen = right_click_selection(buf, "Paste")
+    eq(seen.lines, { "pasted", "line3", "line4", "line5" }, "buffer after Paste")
+  end)
+end)
+
+test("normal menu Paste puts the + register below the cursor line and leaves the last selection alone", function()
+  in_scratch_buffer(function(buf)
+    vim.fn.setreg("+", { "pasted" }, "V")
+    vim.cmd("normal! 1GVj\27")
+    vim.api.nvim_win_set_cursor(0, { 3, 0 })
+    local paste = by_name(M.items({ ft = "lua", has_lsp = false, visual = false })).Paste
+    assert(paste, "Paste: item missing from the normal menu")
+    paste.cmd()
+    eq(
+      vim.api.nvim_buf_get_lines(buf, 0, -1, false),
+      { "line1", "line2", "line3", "pasted", "line4", "line5" },
+      "buffer after Paste"
+    )
+  end)
 end)
 
 if failed > 0 then

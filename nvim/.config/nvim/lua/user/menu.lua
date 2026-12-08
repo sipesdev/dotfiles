@@ -57,7 +57,8 @@ function M.items(ctx)
   end
 
   add("Paste", nil, function()
-    vim.cmd('normal! "+p')
+    -- In the visual menu, replace the selection (gv re-selects it); otherwise put below the cursor.
+    vim.cmd(ctx.visual and 'normal! gv"+p' or 'normal! "+p')
   end)
   table.insert(items, separator())
   add("Add File to Claude", "<leader>ab", function()
@@ -67,12 +68,14 @@ function M.items(ctx)
   return items
 end
 
--- Opens the menu at the mouse. Normal mode first moves the cursor to the click; visual mode keeps the
--- selection so Send/Cut/Copy still see it.
+-- Opens the menu at the mouse. Normal mode first moves the cursor to the click; visual mode leaves Visual
+-- mode instead, which sets '< and '> to the selection so Send/Cut/Copy (and their gv) see it.
 function M.open_at_mouse(visual)
   require("menu.utils").delete_old_menus()
 
-  if not visual then
+  if visual then
+    vim.cmd.normal({ vim.keycode("<Esc>"), bang = true })
+  else
     vim.cmd([[exec "normal! \<RightMouse>"]])
   end
 
