@@ -39,7 +39,7 @@ a package.
 - `gtk`        → `~/.config/gtk-3.0`, `gtk-4.0` (matte-black GTK3/GTK4 overrides — see theming below)
 - `qt`         → `~/.config/qt5ct`, `qt6ct`, `Kvantum` (Kvantum matte-black for Qt5/Qt6)
 - `uwsm`       → `~/.config/uwsm/env`           (login-phase session env; **activates** the Qt theme)
-- `kitty`      → `~/.config/kitty`, `~/.config/xdg-terminals.list` (matte-black terminal, the only one installed; `JetBrainsMono Nerd Font`, matches the Quickshell `Theme.qml` system font; Kitty graphics pass through herdr, so images render in panes; xdg-terminals.list excludes kitty-open.desktop, Kitty's URL opener, which uwsm's terminal search would otherwise pick)
+- `kitty`      → `~/.config/kitty`, `~/.config/xdg-terminals.list` (matte-black terminal, the only one installed; `JetBrainsMono Nerd Font`, matches the Quickshell `Theme.qml` system font; Kitty graphics pass through herdr, so images render in panes; xdg-terminals.list excludes kitty-open.desktop, Kitty's URL opener, which uwsm's terminal search would otherwise pick; `kitty_mod+z` is unmapped so Ctrl+Shift+Z reaches Neovim as redo)
 - `steam`      → `~/.local/share/applications/steam.desktop` (shadows the vendor launcher so every entry point starts Steam with `-pipewire`, the Wayland portal capture path for Remote Play)
 - `nvim`       → `~/.config/nvim`              (LazyVim config; Claude Code's IDE from a herdr pane — see Neovim below)
 - `agents`     → `~/.agents/skills`             (cross-harness agent skills; `make agents-setup` links them into `~/.claude/skills`)
@@ -237,13 +237,13 @@ against the PID in `coredumpctl list` remains the fallback.
 
 ## Neovim (`nvim/`) — LazyVim in herdr, Claude Code's IDE
 Terminal Neovim (0.12) on **LazyVim**, stowed as `nvim` → `~/.config/nvim` in the LazyVim starter layout.
-Neither LazyVim nor lazy.nvim is vendored: `lua/config/lazy.lua` bootstraps lazy.nvim from its `stable` branch
-and lazy.nvim fetches the rest into `~/.local/share/nvim` (untracked). The LazyVim extras (claudecode, dap and
-test core, neo-tree, inc-rename, the dotnet / python / rust / typescript / json / yaml / markdown / git langs)
-are `import`ed in `lua/config/lazy.lua`; every override or addition is one file per concern in `lua/plugins/`
-(`claude`, `colorscheme`, `discord`, `git`, `lang`, `menu`); logic that can be pure lives in `lua/user/`
-(`menu.lua` builds the right-click items, `herdr.lua` picks the Claude pane) so `make test` can run it
-headless.
+Neither LazyVim nor lazy.nvim is vendored: `lua/config/lazy.lua` bootstraps lazy.nvim from its `stable`
+branch and lazy.nvim fetches the rest into `~/.local/share/nvim` (untracked). The LazyVim extras (claudecode,
+dap and test core, neo-tree, inc-rename, the dotnet / python / rust / typescript / json / yaml / markdown /
+git langs) are `import`ed in `lua/config/lazy.lua`; every override or addition is one file per concern in
+`lua/plugins/` (`claude`, `colorscheme`, `discord`, `git`, `lang`, `menu`, `neo-tree`); logic that can be
+pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` picks the Claude pane) so
+`make test` can run it headless.
 - **Stow-safe writes.** `lazy-lock.json` and `lazyvim.json` are tracked. lazy.nvim and LazyVim write them in
   place (no atomic rename), so the stow links survive, and `:Lazy update` shows up as a repo diff to commit.
   Edit the config at the repo path anyway.
@@ -310,20 +310,19 @@ headless.
   `system()` (which do not set `$NVIM`) never touch herdr; a Neovim in another Neovim's `:terminal` (`$NVIM`
   set) never claims. If Neovim dies without `VimLeavePre` its pane keeps the passthrough:
   `herdr pane input --current --right-click herdr` restores it.
-- **Clipboard keys.** `lua/config/keymaps.lua` maps Ctrl+C to copy into the `+` register (the selection in
+- **VS Code keys.** `lua/config/keymaps.lua` maps Ctrl+C to copy into the `+` register (the selection in
   Visual mode, the current line in Normal mode) and Ctrl+V to paste it (Normal `"+P`; Visual `"+P`, which
   replaces the selection without overwriting the clipboard; Insert and the command line insert it literally).
   Ctrl+Q is Vim's built-in Visual-block alias (and literal insert in Insert mode) and takes over from Ctrl+V.
   Terminal mode is left alone so lazygit and shells still get Ctrl+C, and buffer-local `<C-c><C-c>` maps
-  (Neogit's commit editor) still win. Tested by `tests/nvim/check_keymaps.lua` with an in-memory clipboard
-  provider, so nothing reaches the Wayland clipboard.
-  (`$XDG_RUNTIME_DIR/discord-ipc-0`) and shows the file and workspace name, no buttons; it is cleared when
-  Neovim exits. Vesktop is not autostarted and cord's reconnect is off by default, so `plugins/discord.lua`
-  turns it on (5 s interval).
-- **Checks.** `make test` runs `tests/agents/test_ide_wait.py` and `tests/nvim/test_{menu,herdr}.lua`
-  (`nvim --clean -l`) with the other suites; `make nvim-check` runs
-  `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
-  throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
+  (Neogit's commit editor) still win. Ctrl+Z is undo (Normal `u`, Insert `<C-o>u` staying in Insert, Visual
+  leaves Visual first) and Ctrl+Shift+Z redo (`<C-S-Z>`: Normal `<C-r>`, Insert `<C-o><C-r>`, Visual
+  `<Esc><C-r>`); Ctrl+Z no longer suspends Neovim (`:suspend` still does), and neither key is mapped in
+  terminal or command-line mode, so shells keep job control. Ctrl+Shift+Z reaches Neovim only because Kitty's
+  default `kitty_mod+z` (`scroll_to_prompt -1`) is unmapped in `kitty.conf`, and inside herdr only because
+  Neovim negotiates the Kitty keyboard protocol through herdr (otherwise it arrives as a plain Ctrl+Z).
+  Tested by `tests/nvim/check_keymaps.lua` with an in-memory clipboard provider, so nothing reaches the
+  Wayland clipboard.
 - **Scroll-bound windows.** `keymaps.lua` also maps the Normal-mode mouse wheel: over a window that does not
   have focus but has `'scrollbind'` (both sides of a diffview or Claude diff), the wheel focuses it first and
   then scrolls, so the other side follows. Neovim syncs `'scrollbind'` only from the current window and the
@@ -334,7 +333,9 @@ headless.
   popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua
   module is still `diffview`) under `<leader>gv`: `o` working tree, `m` branch against the default branch,
   `h` / `H` file / repo history, `c` close. neo-tree shows git markers and `:Neotree git_status` lists the
-  changed files.
+  changed files; `lua/plugins/neo-tree.lua` shows hidden (filtered) items by default
+  (`filesystem.filtered_items.visible = true`, the state `H` toggles to): dotfiles and gitignored files
+  appear dimmed, and `H` hides them.
 - **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
   publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
   sit outside every stow package.
@@ -343,6 +344,13 @@ headless.
   the launcher's Neovim entry is the vendor `nvim.desktop` (`Terminal=true`, so `uwsm-app` finds Kitty
   through `xdg-terminals.list`).
 
+  (`$XDG_RUNTIME_DIR/discord-ipc-0`) and shows the file and workspace name, no buttons; it is cleared when
+  Neovim exits. Vesktop is not autostarted and cord's reconnect is off by default, so `plugins/discord.lua`
+  turns it on (5 s interval).
+- **Checks.** `make test` runs `tests/agents/test_ide_wait.py` and `tests/nvim/test_{menu,herdr}.lua`
+  (`nvim --clean -l`) with the other suites; `make nvim-check` runs
+  `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
+  throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
 ## Helper scripts (`localbin/`)
 - `backlight` — the only writer of the panel backlight: `get` / `set N` (linear, 0-100 of the safe
   range; the Display drawer), `up` / `down` (the brightness keys; exponential steps as before),
