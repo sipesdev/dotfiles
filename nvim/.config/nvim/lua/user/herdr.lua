@@ -76,4 +76,24 @@ function M.focus_claude()
   return herdr({ "agent", "focus", pane_id }) ~= nil
 end
 
+-- Routes this pane's plain right-clicks to "pane" (this Neovim) or back to "herdr" (its own menu). Silent:
+-- returns false outside herdr, inside a nested Neovim :terminal (it inherits HERDR_PANE_ID), when herdr
+-- cannot run, or when it exits non-zero. Raises on any other target, before looking at the environment.
+function M.route_right_click(target)
+  if target ~= "pane" and target ~= "herdr" then
+    error(("route_right_click: target must be 'pane' or 'herdr', got %s"):format(vim.inspect(target)), 2)
+  end
+
+  local pane_id = vim.env.HERDR_PANE_ID
+  if pane_id == nil or pane_id == "" or vim.env.NVIM then
+    return false
+  end
+
+  local ok, result = pcall(function()
+    return vim.system({ "herdr", "pane", "input", "--pane", pane_id, "--right-click", target }, { text = true })
+      :wait(1000)
+  end)
+  return ok and result.code == 0
+end
+
 return M

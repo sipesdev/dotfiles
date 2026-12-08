@@ -180,6 +180,134 @@ test("focus_claude with no claude in the tab or cwd says so and focuses nothing"
   end)
 end)
 
+-- route_right_click
+
+local ROUTE_ENV = { "HERDR_PANE_ID", "NVIM", "HERDR_SOCKET_PATH" }
+local PANE = "w9:p7"
+
+-- Runs fn(sys) with vim.system replaced by a recorder whose :wait() returns exit code `code` (or, for
+-- code == "throw", which raises the way the real vim.system does when herdr is not on PATH), and with
+-- HERDR_PANE_ID / NVIM set from env (nil unsets). sys.calls holds { argv, opts, timeout } per vim.system
+-- call (timeout is what :wait() got); sys.notes the vim.notify calls. HERDR_SOCKET_PATH points at a socket
+-- that does not exist, so nothing can reach the live herdr session. All of it is restored afterwards.
+local function with_system(env, code, fn)
+  local saved_env = {}
+  for _, name in ipairs(ROUTE_ENV) do
+    saved_env[name] = vim.env[name]
+  end
+  local saved_system, saved_notify = vim.system, vim.notify
+  local sys = { calls = {}, notes = {} }
+
+  vim.env.HERDR_SOCKET_PATH = vim.fn.tempname() .. "-no-server.sock"
+  vim.env.HERDR_PANE_ID = env.pane
+  vim.env.NVIM = env.nvim
+  vim.system = function(argv, opts)
+    local call = { argv = argv, opts = opts }
+    table.insert(sys.calls, call)
+    if code == "throw" then
+      error("vim/_core/system:324: ENOENT: no such file or directory (cmd): 'herdr'", 0)
+    end
+    return {
+      wait = function(_, timeout)
+        call.timeout = timeout
+        return { code = code, signal = 0, stdout = "", stderr = "" }
+      end,
+    }
+  end
+  vim.notify = function(msg, level)
+    table.insert(sys.notes, { msg = msg, level = level })
+  end
+
+  local ok, err = pcall(fn, sys)
+
+  vim.system, vim.notify = saved_system, saved_notify
+  for _, name in ipairs(ROUTE_ENV) do
+    vim.env[name] = saved_env[name]
+  end
+  if not ok then
+    error(err, 0)
+  end
+end
+
+test("route_right_click('pane') in a herdr pane runs herdr pane input for this pane and returns true", function()
+  with_system({ pane = PANE, nvim = nil }, 0, function(sys)
+    eq(H.route_right_click("pane"), true, "return value")
+    eq(#sys.calls, 1, "vim.system call count")
+    eq(sys.calls[1].argv, { "herdr", "pane", "input", "--pane", PANE, "--right-click", "pane" }, "argv")
+    eq(sys.calls[1].opts, { text = true }, "vim.system opts")
+    eq(sys.calls[1].timeout, 1000, "wait() timeout in ms")
+  end)
+end)
+
+test("route_right_click('herdr') hands this pane's right-clicks back to herdr", function()
+  with_system({ pane = PANE, nvim = nil }, 0, function(sys)
+    eq(H.route_right_click("herdr"), true, "return value")
+    eq(#sys.calls, 1, "vim.system call count")
+    eq(sys.calls[1].argv, { "herdr", "pane", "input", "--pane", PANE, "--right-click", "herdr" }, "argv")
+    eq(sys.calls[1].timeout, 1000, "wait() timeout in ms")
+  end)
+end)
+
+test("route_right_click returns false when herdr exits non-zero, without a notification", function()
+  with_system({ pane = PANE, nvim = nil }, 1, function(sys)
+    eq(H.route_right_click("pane"), false, "return value")
+    eq(#sys.calls, 1, "vim.system call count")
+    eq(sys.notes, {}, "notifications")
+  end)
+end)
+
+test("route_right_click outside herdr (HERDR_PANE_ID unset or empty) runs nothing, returns false, is silent", function()
+  for _, case in ipairs({ { "unset", nil }, { "empty", "" } }) do
+    with_system({ pane = case[2], nvim = nil }, 0, function(sys)
+      eq(H.route_right_click("pane"), false, "HERDR_PANE_ID " .. case[1] .. ": return value")
+      eq(sys.calls, {}, "HERDR_PANE_ID " .. case[1] .. ": vim.system calls")
+      eq(sys.notes, {}, "HERDR_PANE_ID " .. case[1] .. ": notifications")
+    end)
+  end
+end)
+
+test("route_right_click in a Neovim nested in another's :terminal (NVIM set) runs nothing and returns false", function()
+  with_system({ pane = PANE, nvim = "/run/user/1000/nvim.4242.0" }, 0, function(sys)
+    eq(H.route_right_click("pane"), false, "return value")
+    eq(sys.calls, {}, "vim.system calls")
+  end)
+end)
+
+test("route_right_click raises on a target other than pane or herdr, in or out of herdr, and runs nothing", function()
+  -- Otherwise pcall would count calling a missing function as the expected error.
+  eq(type(H.route_right_click), "function", "type(route_right_click)")
+  local envs = {
+    { "in a herdr pane", { pane = PANE, nvim = nil } },
+    { "HERDR_PANE_ID unset", { pane = nil, nvim = nil } },
+    { "NVIM set", { pane = PANE, nvim = "/run/user/1000/nvim.4242.0" } },
+  }
+  local targets = { { '"mouse"', "mouse" }, { '"Pane"', "Pane" }, { '""', "" }, { "nil", nil } }
+  local bad = {}
+  for _, env in ipairs(envs) do
+    for _, target in ipairs(targets) do
+      with_system(env[2], 0, function(sys)
+        local case = ("target %s, %s"):format(target[1], env[1])
+        if pcall(H.route_right_click, target[2]) then
+          table.insert(bad, case .. ": did not raise")
+        end
+        if #sys.calls > 0 then
+          table.insert(bad, case .. ": ran vim.system")
+        end
+      end)
+    end
+  end
+  eq(bad, {}, "bad-target cases that did not just raise")
+end)
+
+test("route_right_click returns false silently when vim.system throws (herdr not on PATH)", function()
+  with_system({ pane = PANE, nvim = nil }, "throw", function(sys)
+    local ok, result = pcall(H.route_right_click, "pane")
+    assert(ok, "route_right_click raised: " .. tostring(result))
+    eq(result, false, "return value")
+    eq(sys.notes, {}, "notifications")
+  end)
+end)
+
 if failed > 0 then
   os.exit(1)
 end

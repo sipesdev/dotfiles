@@ -15,17 +15,32 @@
 -- and gets up to 5 s to write its lock file. Side effects are kept inside the isolated env:
 -- - it refuses to run without CLAUDE_CONFIG_DIR: claudecode.nvim would put its lock in ~/.claude/ide, where every
 --   real Claude Code looks for an IDE to connect to;
--- - it clears HERDR_PANE_ID, so user.herdr.focus_claude() never drives the herdr session the check runs in;
+-- - it clears HERDR_PANE_ID, so user.herdr.focus_claude() never drives the herdr session the check runs in, and
+--   stubs user.herdr.route_right_click() for the whole run;
 -- - it keeps cord.nvim from loading: its server pipe (/tmp/cord-ipc) is shared by every Neovim on the machine and
 --   reaches the real Discord client.
 
 local LOCK_TIMEOUT_MS = 5000
 
--- How long a focus_claude() call may lag the event that asks for it (a scheduled or deferred focus).
-local FOCUS_WAIT_MS = 200
+-- How long a user.herdr call (focus_claude, route_right_click) may lag the event that asks for it (a scheduled or
+-- deferred call).
+local HERDR_WAIT_MS = 200
+
+local RIGHT_CLICK_GROUP = "user_herdr_right_click"
 
 vim.env.HERDR_PANE_ID = nil
 vim.env.HERDR_TAB_ID = nil
+
+-- user.herdr.route_right_click(target) calls, recorded by a stub that stays in place for the whole run, so the real
+-- one never runs, not even from the VimLeavePre that this run's own exit fires.
+local routed = {} ---@type string[]
+local herdr_loaded, herdr_module = pcall(require, "user.herdr")
+if herdr_loaded then
+  herdr_module.route_right_click = function(target)
+    routed[#routed + 1] = target
+    return true
+  end
+end
 
 local checks = {} ---@type { name: string, fn: fun() }[]
 
@@ -73,7 +88,7 @@ local function rhs_of(map)
   return map.rhs or "<Lua callback>"
 end
 
--- Runs fn with user.herdr.focus_claude replaced by a counter, then keeps counting for FOCUS_WAIT_MS (or until
+-- Runs fn with user.herdr.focus_claude replaced by a counter, then keeps counting for HERDR_WAIT_MS (or until
 -- done(calls) is true), so a scheduled or deferred focus is counted too. Returns the number of calls. It sees
 -- callers that look focus_claude up on the module when they call it (require("user.herdr").focus_claude()).
 -- Counting vim.notify warnings instead is unreliable: noice.nvim installs its own vim.notify shortly after
@@ -88,7 +103,7 @@ local function focus_calls_during(fn, done)
   end
   local ok, err = pcall(function()
     fn()
-    vim.wait(FOCUS_WAIT_MS, function()
+    vim.wait(HERDR_WAIT_MS, function()
       return done ~= nil and done(calls)
     end, 10)
   end)
@@ -105,7 +120,7 @@ local function expect_focus_claude(fn)
     return n > 0
   end)
   if calls == 0 then
-    error(string.format("focus_claude() was not called within %d ms", FOCUS_WAIT_MS), 0)
+    error(string.format("focus_claude() was not called within %d ms", HERDR_WAIT_MS), 0)
   end
 end
 
@@ -146,6 +161,58 @@ local cord_loaded_at_startup ---@type boolean?
 check_mapped("<RightMouse>", "n")
 check_mapped("<RightMouse>", "x")
 check_mapped("<C-LeftMouse>", "n")
+
+-- herdr draws its own right-click menu over a pane unless the pane claims its right-clicks: Neovim claims them
+-- while it runs and gives them back to herdr while suspended and on exit. sync: the call must happen before the
+-- autocmd returns, because right after VimSuspend the process stops and right after VimLeavePre it exits, so a
+-- scheduled call would come too late.
+for _, case in ipairs({
+  { event = "UIEnter", target = "pane" },
+  { event = "VimSuspend", target = "herdr", sync = true },
+  { event = "VimResume", target = "pane" },
+  { event = "VimLeavePre", target = "herdr", sync = true },
+}) do
+  check(string.format("%s has an autocmd in augroup %s", case.event, RIGHT_CLICK_GROUP), function()
+    local ok, autocmds = pcall(vim.api.nvim_get_autocmds, { group = RIGHT_CLICK_GROUP, event = case.event })
+    if not ok then
+      error("no augroup " .. RIGHT_CLICK_GROUP, 0)
+    end
+    if #autocmds == 0 then
+      error("no " .. case.event .. " autocmd in it", 0)
+    end
+  end)
+
+  check(
+    string.format("%s in augroup %s routes right-clicks to %q", case.event, RIGHT_CLICK_GROUP, case.target),
+    function()
+      if not herdr_loaded then
+        error("require('user.herdr') failed: " .. tostring(herdr_module), 0)
+      end
+      routed = {}
+      -- Runs only this group's callbacks: no real UIEnter, suspend or exit happens.
+      local ok, err = pcall(vim.api.nvim_exec_autocmds, case.event, { group = RIGHT_CLICK_GROUP, modeline = false })
+      if not ok then
+        error(case.event .. " autocmds failed: " .. tostring(err), 0)
+      end
+      if not case.sync then
+        vim.wait(HERDR_WAIT_MS, function()
+          return #routed > 0
+        end, 10)
+      end
+      if not vim.deep_equal(routed, { case.target }) then
+        error(
+          string.format(
+            "route_right_click() calls %s, expected { %q }%s",
+            vim.inspect(routed),
+            case.target,
+            case.sync and " before the autocmd returns" or (" within " .. HERDR_WAIT_MS .. " ms")
+          ),
+          0
+        )
+      end
+    end
+  )
+end
 
 -- Claude Code ---------------------------------------------------------------------------------------------------
 
@@ -247,7 +314,7 @@ check("User ClaudeCodeSendComplete fired 3 times in one tick runs user.herdr.foc
     end
   end)
   if calls ~= 1 then
-    error(string.format("focus_claude() ran %d times within %d ms, expected 1", calls, FOCUS_WAIT_MS), 0)
+    error(string.format("focus_claude() ran %d times within %d ms, expected 1", calls, HERDR_WAIT_MS), 0)
   end
 end)
 
@@ -296,8 +363,8 @@ check("cord.nvim is lazy: event VeryLazy, not loaded at startup", function()
   eq(cord_loaded_at_startup, false)
 end)
 
--- cord's default is false, and Vesktop is not autostarted: a Neovim opened before Vesktop would never show
--- presence (elcord retries).
+-- cord's default is false. Vesktop is not autostarted, so a Neovim opened before it shows presence only if cord
+-- reconnects once Vesktop is up.
 check("cord.nvim opts.advanced.discord.reconnect.enabled is true", function()
   eq(vim.tbl_get(plugin_opts("cord.nvim"), "advanced", "discord", "reconnect", "enabled"), true)
 end)
