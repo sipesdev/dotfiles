@@ -47,8 +47,14 @@ def entry(mid, model, ts, i=10, o=20, cr=5, cw=1):
 
 
 class PlanLabel(unittest.TestCase):
-    def test_max_tier(self):
-        self.assertEqual(claude.plan_label("max_20x tier", ""), "Max 20x")
+    def test_max_20x_is_ultra(self):
+        self.assertEqual(claude.plan_label("default_claude_max_20x", "max"), "Ultra")
+
+    def test_max_5x_is_max(self):
+        self.assertEqual(claude.plan_label("default_claude_max_5x", "max"), "Max")
+
+    def test_ultra_tier(self):
+        self.assertEqual(claude.plan_label("default_claude_ultra", "ultra"), "Ultra")
 
     def test_subscription_fallback(self):
         self.assertEqual(claude.plan_label("", "pro"), "Pro")

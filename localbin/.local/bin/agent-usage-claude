@@ -22,7 +22,6 @@ import fcntl
 import json
 import math
 import os
-import re
 import sys
 import tempfile
 import time
@@ -248,9 +247,13 @@ def oauth_login(claude_dir):
 
 
 def plan_label(rate_limit_tier, subscription_type):
-    m = re.search(r"max_(\d+x)", str(rate_limit_tier or ""), re.IGNORECASE)
-    if m:
-        return "Max " + m.group(1)
+    # The OAuth tier id keeps the old plan names: max_20x is sold as Ultra,
+    # max_5x as Max.
+    tier = str(rate_limit_tier or "").lower()
+    if "max_20x" in tier or "ultra" in tier:
+        return "Ultra"
+    if "max_5x" in tier:
+        return "Max"
     if subscription_type:
         return str(subscription_type).capitalize()
     return ""
