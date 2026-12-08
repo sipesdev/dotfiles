@@ -222,6 +222,11 @@ check("tokyonight blends against #121212 (tokyonight.util.bg)", function()
   eq(type(bg) == "string" and bg:lower() or bg, "#121212")
 end)
 
+check("tokyonight blends against #bebebe (tokyonight.util.fg)", function()
+  local fg = require("tokyonight.util").fg
+  eq(type(fg) == "string" and fg:lower() or fg, "#bebebe")
+end)
+
 -- Treesitter parsers -------------------------------------------------------------------------------------
 
 for _, lang in ipairs({ "c_sharp", "gitcommit", "qmljs" }) do

@@ -10,9 +10,10 @@ require("tokyonight").load({
   on_colors = function(colors)
     local bg = "#121212"
 
-    -- tokyonight sets util.bg (the base every blend_bg group mixes against) from its own bg before on_colors
-    -- runs, so this must come first or ~50 groups keep blending with #1a1b26
+    -- tokyonight sets util.bg and util.fg (the bases blend_bg and blend_fg mix against) from its own bg and fg
+    -- before on_colors runs, so these must come first or those groups keep blending with #1a1b26 / #c0caf5
     util.bg = bg
+    util.fg = "#bebebe"
 
     colors.bg = bg
     colors.bg_dark = "#0e0e0e"
