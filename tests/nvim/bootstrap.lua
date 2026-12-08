@@ -1,10 +1,10 @@
 -- Installs everything the LazyVim config in nvim/.config/nvim needs: plugins at the commits pinned in
 -- lazy-lock.json (Lazy! restore; "sync" would update without the lockfile and rewrite it), every Mason package
--- LazyVim asks for, then every treesitter parser in nvim-treesitter's ensure_installed. mason-lspconfig skips
--- its own ensure_installed when headless, so the package list is rebuilt here the way LazyVim's nvim-lspconfig
--- config does. LazyVim installs parsers asynchronously at startup, and quitting kills a download or compile
--- that is still running, so a session that exits early leaves parsers missing; this script waits for them
--- instead.
+-- LazyVim asks for (its own and the debug adapters mason-nvim-dap installs once nvim-dap loads), then every
+-- treesitter parser in nvim-treesitter's ensure_installed. mason-lspconfig skips its own ensure_installed when
+-- headless, so the package list is rebuilt here the way LazyVim's nvim-lspconfig config does. LazyVim installs
+-- parsers asynchronously at startup, and quitting kills a download or compile that is still running, so a
+-- session that exits early leaves parsers missing; this script waits for them instead.
 --
 -- Run from the repo root (`make nvim-bootstrap`), or inside the isolated env (XDG_CONFIG_HOME/nvim linked to
 -- nvim/.config/nvim, the XDG data/state/cache dirs and CLAUDE_CONFIG_DIR in a scratch dir):
@@ -35,9 +35,43 @@ local function opts_of(plugin)
   return require("lazy.core.plugin").values(require("lazy.core.config").plugins[plugin], "opts", false)
 end
 
+-- Lazy! restore records task errors per plugin and skips plugins that are not installed, so it never raises, and
+-- it tolerates a failed fetch or checkout and then rewrites the lockfile from whatever is checked out. So read
+-- the lockfile first and compare every pinned plugin's HEAD with its pin afterwards (plus lazy's own minit.lua
+-- test for missing or errored plugins). On a mismatch the original lockfile text is put back, so a failed
+-- bootstrap does not leave the tracked lazy-lock.json modified.
 local function step_plugins()
+  local lockfile = require("lazy.core.config").options.lockfile
+  local fd = io.open(lockfile, "r")
+  local original = fd and fd:read("*a")
+  if fd then
+    fd:close()
+  end
+  local pins = original and vim.json.decode(original) or {}
+
   out("Lazy! restore")
   vim.cmd("Lazy! restore")
+
+  local bad = {}
+  for name, plugin in pairs(require("lazy.core.config").plugins) do
+    local info = plugin._.installed and require("lazy.manage.git").info(plugin.dir) or nil
+    local pinned = pins[name] and pins[name].commit
+    local off_pin = pinned and not (info and info.commit == pinned)
+    if not plugin._.installed or require("lazy.core.plugin").has_errors(plugin) or off_pin then
+      bad[#bad + 1] = name
+    end
+  end
+  table.sort(bad)
+  if #bad > 0 then
+    if original then
+      local out_fd = io.open(lockfile, "w")
+      if out_fd then
+        out_fd:write(original)
+        out_fd:close()
+      end
+    end
+    error("plugins not installed, not at their pinned commit, or restored with errors: " .. table.concat(bad, ", "), 0)
+  end
 end
 
 -- Same selection as LazyVim's nvim-lspconfig config: servers that are enabled, not mason = false, and known
@@ -58,6 +92,33 @@ local function wanted_packages()
       wanted[to_package[server]] = true
     end
   end
+
+  -- Debug adapters: mason-nvim-dap installs them only once nvim-dap loads, either from its ensure_installed or,
+  -- with automatic_installation (LazyVim's dap.core sets it), for every adapter registered in dap.adapters
+  -- (nvim-dap-python's "python"). Both name adapters, which its own table maps to Mason packages ("debugpy").
+  if require("lazy.core.config").plugins["mason-nvim-dap.nvim"] then
+    require("lazy").load({ plugins = { "nvim-dap" } })
+    local dap_opts = opts_of("mason-nvim-dap.nvim")
+    local adapters = {} ---@type string[]
+    for _, identifier in ipairs(dap_opts.ensure_installed or {}) do
+      adapters[#adapters + 1] = require("mason-core.package").Parse(identifier)
+    end
+    if dap_opts.automatic_installation then
+      local auto = dap_opts.automatic_installation
+      local excluded = type(auto) == "table" and auto.exclude or {}
+      for adapter in pairs(require("dap").adapters) do
+        if not vim.tbl_contains(excluded, adapter) then
+          adapters[#adapters + 1] = adapter
+        end
+      end
+    end
+    local adapter_to_package = require("mason-nvim-dap.mappings.source").nvim_dap_to_package
+    for _, adapter in ipairs(adapters) do
+      if adapter_to_package[adapter] then
+        wanted[adapter_to_package[adapter]] = true
+      end
+    end
+  end
   return vim.tbl_keys(wanted)
 end
 
@@ -65,14 +126,16 @@ local function step_mason()
   require("lazy").load({ plugins = { "mason.nvim", "mason-lspconfig.nvim", "nvim-lspconfig" } })
 
   local registry = require("mason-registry")
-  local refreshed = false
-  registry.refresh(function()
-    refreshed = true
+  local refreshed, refresh_ok, refresh_err = false, nil, nil
+  registry.refresh(function(success, result)
+    refreshed, refresh_ok, refresh_err = true, success, result
   end)
   if not vim.wait(TIMEOUT_MS, function()
     return refreshed
   end, 200) then
     error("the Mason registry did not refresh within " .. TIMEOUT_MS / 1000 .. " s", 0)
+  elseif not refresh_ok then
+    error("Mason registry refresh failed: " .. vim.inspect(refresh_err), 0)
   end
 
   local packages = wanted_packages()
