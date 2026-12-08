@@ -86,13 +86,10 @@ alias ..='cd ..'
 alias ff='fastfetch'
 alias il='inhibit-lock'   # hold off idle dim/lock/dpms-off; optional reason: il "long build"
 alias rl='release-lock'
-alias emacs="emacsclient -t -a ''"   # terminal Emacs on the daemon; \emacs runs the bare binary
 [[ $TERM == xterm-kitty ]] && alias ssh='kitten ssh'   # bare Kitty: copy its terminfo to the host on first connect; herdr panes (xterm-256color) keep plain ssh
 
 # Add ~/.local/bin to PATH (web2app, wifi-connect, etc.)
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
-# Doom Emacs CLI: ~/.config/emacs is the untracked Doom checkout (see README)
-case ":$PATH:" in *":$HOME/.config/emacs/bin:"*) ;; *) export PATH="$HOME/.config/emacs/bin:$PATH" ;; esac
 
 # ── SSH agent (Bitwarden) ────────────────────────────────────────────
 # Bitwarden desktop is the SSH agent; private keys live in the vault,

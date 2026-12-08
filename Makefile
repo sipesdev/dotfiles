@@ -1,14 +1,14 @@
 # GNU Stow dotfiles. `make` (or `make stow`) symlinks every package into $HOME.
 STOW := stow --no-folding --verbose --target=$(HOME)
-PKGS := hypr quickshell localbin webapps shell gtk qt uwsm kitty steam gamemode mangohud dxvk agents systemd doom
+PKGS := hypr quickshell localbin webapps shell gtk qt uwsm kitty steam gamemode mangohud dxvk agents systemd nvim
 
-.PHONY: all stow restow unstow list test
+.PHONY: all stow restow unstow list test nvim-bootstrap nvim-check
 all: stow
 stow:   ; $(STOW) $(PKGS)
 restow: ; $(STOW) --restow $(PKGS)   # prune orphaned symlinks after renames
 unstow: ; $(STOW) --delete $(PKGS)
 list:   ; @echo $(PKGS)
-test:   ; node --test tests/quickshell/*.test.js && PYTHONDONTWRITEBYTECODE=1 python tests/agents/test_collectors.py && PYTHONDONTWRITEBYTECODE=1 python tests/agents/test_crash_watch.py   # pure JS + collector models; no .pyc inside the stow package
+test:   ; node --test tests/quickshell/*.test.js && PYTHONDONTWRITEBYTECODE=1 python tests/agents/test_collectors.py && PYTHONDONTWRITEBYTECODE=1 python tests/agents/test_crash_watch.py && PYTHONDONTWRITEBYTECODE=1 python tests/agents/test_ide_wait.py && nvim --clean -l tests/nvim/test_menu.lua && nvim --clean -l tests/nvim/test_herdr.lua   # pure JS + collector models; no .pyc inside the stow package
 
 # ── System (root) config that stow cannot deliver ────────────────
 # Global DNS override for NetworkManager (Cloudflare). Not a stow package: needs root.
@@ -42,10 +42,15 @@ agents-setup:
 	systemctl --user enable --now crash-watch.service
 	systemctl --user is-active crash-watch.service
 
-# ── Emacs daemon (systemd package ships the unit; enabling is one-off) ──
-.PHONY: emacs-setup
-emacs-setup:
-	systemctl --user daemon-reload
-	systemctl --user enable --now emacs.service
-	systemctl --user is-enabled emacs.service
-	-systemctl --user is-active emacs.service   # inactive until the first graphical session (ConditionEnvironment=WAYLAND_DISPLAY)
+# ── Neovim (LazyVim) ─────────────────────────────────────────────
+# nvim-bootstrap installs plugins, parsers and Mason tools headless (first run
+# after a fresh clone). nvim-check exercises the live config; check_integrations
+# refuses to run without a throwaway CLAUDE_CONFIG_DIR, hence the mktemp.
+nvim-bootstrap:
+	nvim --headless -c "luafile tests/nvim/bootstrap.lua"
+
+nvim-check:
+	@d=$$(mktemp -d); trap 'rm -r "$$d"' EXIT; \
+	for t in check_config check_integrations check_lsp; do \
+		CLAUDE_CONFIG_DIR="$$d" nvim --headless -c "luafile tests/nvim/$$t.lua" || exit 1; \
+	done
