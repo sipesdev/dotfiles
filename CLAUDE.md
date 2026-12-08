@@ -258,7 +258,11 @@ are `import`ed in `lua/config/lazy.lua`; every override or addition is one file 
   installs the plugin commits in `lazy-lock.json` rather than updating them, and it fails fast: exit 1,
   listing whatever did not install. It needs `unzip` (Mason's codelldb and stylua) and dotnet (Mason's
   csharpier is a NuGet package), which arrives only as a dependency of the AUR `csharp-ls`, so install that
-  first (the README deploy block orders it so).
+  first (the README deploy block orders it so). The script runs through `--cmd` (`nvim --headless --cmd
+  "luafile tests/nvim/bootstrap.lua"`, which the make target does) because lazy.nvim installs missing plugins
+  at startup and then rewrites `lazy-lock.json` from whatever it checked out; the script snapshots the file
+  before `init.lua`, restores the snapshot's pins, names any plugin left off its pin, and leaves the file
+  byte-identical. Run with `-c` it refuses.
 - **Theme.** `colors/matteblack.lua` is tokyonight `night` re-paletted in `on_colors` with the `kitty.conf`
   colours (keep the two in step; the terminal colours are `kitty.conf` color0-15, so `:terminal` looks like a
   Kitty window). tokyonight computes `util.bg`, `util.fg`, its 16 terminal colours and the rainbow before
