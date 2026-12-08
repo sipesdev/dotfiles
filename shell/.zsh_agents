@@ -62,8 +62,8 @@ hdl() {
 
   # Run nvim in the left pane; fall back to a shell when the editor quits, so
   # quitting it does not collapse the pane (pane run shell-parses the string).
-  # The exec is `&&`, not `;`: a Ctrl+Z'd editor returns 148, which skips it,
-  # so the job stays in this shell's table and `fg` resumes it.
+  # The exec is `&&`, not `;`: a suspended editor (Neovim's :suspend, or another
+  # $EDITOR's Ctrl+Z) returns 148, skipping it, so `fg` still finds the job.
   herdr pane run "$editor_pane" "${EDITOR:-nvim} . && exec ${SHELL:-zsh}" >/dev/null
 }
 
@@ -86,7 +86,8 @@ hds() {
   opencode_pane=$(_herdr_split "$terminal_pane" right 0.5 "$current_dir")
 
   # The editor pane falls back to a shell when the editor quits, not collapse.
-  # `&&`, not `;`: a Ctrl+Z'd editor returns 148, skipping the exec, so `fg` works.
+  # `&&`, not `;`: a suspended editor (:suspend) returns 148, skipping the exec,
+  # so the job stays in this shell's table and `fg` resumes it.
   herdr pane run "$editor_pane" "nvim . && exec ${SHELL:-zsh}" >/dev/null
   herdr pane run "$diff_pane" "hunk diff --watch" >/dev/null
   herdr pane run "$opencode_pane" "opencode" >/dev/null

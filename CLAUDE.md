@@ -415,17 +415,18 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
 function opens with `emulate -L ksh` so the upstream bash (0-based arrays, word splitting) ports verbatim —
 keep that line if you edit one. One deliberate divergence: `hdl`/`hds` end the editor pane's command with
 `&& exec ${SHELL:-zsh}` so quitting the editor drops to a shell instead of tearing the pane down (the tmux
-twins type into a persistent shell already and need no such thing). It is `&&`, not `;`: with `;`, Ctrl+Z in
-the editor let zsh carry on to the `exec`, which replaced the shell holding the stopped job, so `fg` had
-nothing to resume (verified 2026-12-07); a suspended job's status (148) skips the `&&` arm, and a clean quit
-still lands in a fresh shell. The editor pane runs `${EDITOR:-nvim} .` (`hds` and `tds` run `nvim .`
-outright), and the AI panes of `hdl` / `tdl` run `ide-wait <dir> 10; <ai>` so the agent starts after Neovim's
-Claude IDE server is up (see Neovim above); only `a` (`agent`) passes `--ide`, so `hdl claude` starts a plain
-`claude` that waits on `ide-wait` but does not auto-connect, and `/ide` connects it. herdr (`herdr-bin`) is
-installed and is the daily multiplexer, run inside Kitty; its config (`~/.config/herdr/config.toml`) is not
-tracked. In a bare Kitty shell (`TERM=xterm-kitty`) `ssh` is `kitten ssh`, which copies Kitty's terminfo to
-the host; herdr panes are `xterm-256color` and keep plain ssh. Panes that start optional tools (hunk,
-opencode) just print command-not-found.
+twins type into a persistent shell already and need no such thing). It is `&&`, not `;`: with `;`, a
+suspended editor (Neovim's `:suspend`, or another `$EDITOR`'s Ctrl+Z) let zsh carry on to the `exec`, which
+replaced the shell holding the stopped job, so `fg` had nothing to resume (verified 2026-12-07); a suspended
+job's status (148) skips the `&&` arm, and a clean quit still lands in a fresh shell. The editor pane runs
+`${EDITOR:-nvim} .` (`hds` and `tds` run `nvim .` outright), and the AI panes of `hdl` / `tdl` run
+`ide-wait <dir> 10; <ai>` so the agent starts after Neovim's Claude IDE server is up (see Neovim above); only
+`a` (`agent`) passes `--ide`, so `hdl claude` starts a plain `claude` that waits on `ide-wait` but does not
+auto-connect, and `/ide` connects it. herdr (`herdr-bin`) is installed and is the daily multiplexer, run
+inside Kitty; its config (`~/.config/herdr/config.toml`) is not tracked. In a bare Kitty shell
+(`TERM=xterm-kitty`) `ssh` is `kitten ssh`, which copies Kitty's terminfo to the host; herdr panes are
+`xterm-256color` and keep plain ssh. Panes that start optional tools (hunk, opencode) just print
+command-not-found.
 
 ## Conventions
 - **No emojis in any source file or comment** — hard rule, no exceptions.
