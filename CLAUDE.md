@@ -41,9 +41,9 @@ a package.
 - `uwsm`       → `~/.config/uwsm/env`           (login-phase session env; **activates** the Qt theme)
 - `kitty`      → `~/.config/kitty`, `~/.config/xdg-terminals.list` (matte-black terminal, the only one installed; `JetBrainsMono Nerd Font`, matches the Quickshell `Theme.qml` system font; Kitty graphics pass through herdr, so images render in panes; xdg-terminals.list excludes kitty-open.desktop, Kitty's URL opener, which uwsm's terminal search would otherwise pick)
 - `steam`      → `~/.local/share/applications/steam.desktop` (shadows the vendor launcher so every entry point starts Steam with `-pipewire`, the Wayland portal capture path for Remote Play)
-- `doom`       → `~/.config/doom`, `~/.local/share/applications/emacs.desktop` (Doom Emacs private config + launcher entry; the framework is an untracked clone at `~/.config/emacs` — see Emacs below)
+- `nvim`       → `~/.config/nvim`              (LazyVim config; Claude Code's IDE from a herdr pane — see Neovim below)
 - `agents`     → `~/.agents/skills`             (cross-harness agent skills; `make agents-setup` links them into `~/.claude/skills`)
-- `systemd`    → `~/.config/systemd/user`, `~/.config/environment.d` (crash-watch + emacs daemon units; the user-manager PATH; enabled once via `make agents-setup` / `make emacs-setup`)
+- `systemd`    → `~/.config/systemd/user`, `~/.config/environment.d` (the crash-watch unit, enabled once via `make agents-setup`; the user-manager PATH, `~/.local/bin` — uwsm exports the login shell's PATH over it, so `uwsm/env` prepends the same)
 
 ## Theming (`gtk/`, `qt/`, `uwsm/`) — matte black across toolkits
 GTK apps use `adw-gtk3-dark` recolored to matte black by `gtk-3.0/gtk.css` + `gtk-4.0/gtk.css`
@@ -235,81 +235,86 @@ polls the bus name's owner while it waits, kills the stranded waiter when a new 
 name, and shows the toast again on the new server (ten rounds at most). `agent-crash <pid>` by hand
 against the PID in `coredumpctl list` remains the fallback.
 
-## Emacs (`doom/`, `systemd/`) — Doom Emacs on a per-session daemon
-`emacs-wayland` (pgtk, native-comp) running **Doom Emacs**. The framework is an **untracked** shallow clone
-of `doomemacs/core` at `~/.config/emacs` (its `doom` CLI is on PATH via `.zshrc`/`.bashrc`); only the
-private config is tracked, as the stowed `doom` package → `~/.config/doom/{init,config,packages}.el`.
-`doom sync` after editing `init.el` or `packages.el`; `config.el` edits need only a daemon restart
-(`systemctl --user restart emacs.service`) or `M-x doom/reload`; `doom upgrade` updates framework and
-packages; `doom doctor` when something is off. `config.el` sets `doom-font` to `JetBrainsMono Nerd Font`
-11pt (the kitty / `Theme.qml` font); the theme is `matte-black`
-(`doom/.config/doom/themes/matte-black-theme.el`, derived from doom-one with the `kitty.conf` palette
-— change a color in one, change it in the other). Emacs writes through the stow symlinks (no atomic
-rename), but edit at the repo path anyway and run `stow-doctor` if a link looks stale.
-- **Daemon:** `systemd/.config/systemd/user/emacs.service` shadows the vendor unit so it is
-  `WantedBy=`/`PartOf=graphical-session.target` — it starts after uwsm has exported the session env
-  (`WAYLAND_DISPLAY`, the Qt/GTK vars) and stops at logout, like `crash-watch`. Enabled once via
-  `make emacs-setup`. No Doom envvar file (`doom install --no-env`): the daemon inherits the systemd
-  user manager's environment. Its PATH is the one uwsm exports at session start (PATH is in uwsm's
-  always-export set, taken from the login shell that ran `uwsm start`, i.e. before `.zshrc`), so
-  `uwsm/env` prepends `~/.local/bin` and `~/.config/emacs/bin` there; `environment.d/10-path.conf`
-  sets the same prefix for the manager before uwsm runs but is overwritten by that export. The rest
-  of the session variables come from uwsm/env too. Verify with `systemctl --user show-environment |
-  grep ^PATH` (login-phase: a change needs a re-login).
-- **Languages (LSP + tree-sitter):** `init.el` enables `:tools (lsp +eglot)` and `tree-sitter`, and
-  `(csharp|javascript|python|rust +lsp +tree-sitter)`; TypeScript/TSX live in the `javascript` module
-  (`typescript-ts-mode`/`tsx-ts-mode`). The client is **eglot** (built into Emacs; lighter than
-  lsp-mode, uses eldoc/xref/capf/project.el, pairs with corfu). Servers are plain executables on the
-  daemon's PATH: `pyright`, `typescript-language-server`, `rust-analyzer` from pacman and `csharp-ls`
-  from the AUR (depends on dotnet-sdk-10.0; eglot has no built-in client for Microsoft's
-  roslyn-language-server, which needs a `solution/open` handshake, so csharp-ls is the eglot-native
-  choice; omnisharp is in maintenance). `config.el` pins Python to pyright and C# to csharp-ls with
-  `set-eglot-client!` because eglot's default list is an ordered guess over PATH (pylsp and
-  basedpyright before pyright, omnisharp before csharp-ls); Rust and TypeScript keep eglot's single
-  default. typescript-language-server bundles no TypeScript: it resolves the workspace's
-  `node_modules/typescript` or, failing that, pacman's `typescript` (6.x, JS-based, has
-  `lib/tsserver.js`); an npm-global `typescript@7` (the Go port) has no tsserver.js and makes it
-  fail `initialize` with "Could not find a valid TypeScript installation". The nvm/npm-global copies
-  of pyright and typescript-language-server are not on the daemon's PATH and play no part. Diagnostics: `:checkers syntax` is flycheck, and Doom's `+eglot` keeps eglot out of flymake
-  in that case, so `packages.el` adds `flycheck-eglot` (Doom's eglot config turns
-  `global-flycheck-eglot-mode` on by itself once the package exists) — without it LSP diagnostics
-  reach neither checker. Grammars: Doom's tree-sitter module pins one revision per grammar to this
-  Emacs's ts-modes and compiles them with git + cc into `~/.config/emacs/.local/etc/tree-sitter/`
-  (pacman's `tree-sitter-*` packages are not used); `treesit-auto-install-grammar` is `always` in
-  `config.el`, so a missing grammar is compiled on the first open of that language (one-time, blocks
-  for some seconds) instead of prompting. Only the four flagged languages are remapped to ts-modes;
-  `json`/`yaml`/`sh` keep their non-tree-sitter modes until they get the flag. Adding a language: give
-  its `:lang` module `+lsp +tree-sitter`, install its server with pacman/AUR, `doom sync`, restart the
-  daemon. Check a buffer with `M-x +tree-sitter/doctor` and `M-x eglot` (or `SPC c l`); after a
-  module change, `doom doctor` lists missing servers.
-- **Editor:** `EDITOR`/`VISUAL` are `emacsclient -t` (login copy in `uwsm/env`, in-session copy in
-  `modules/envs.lua`), so `git commit` and the `.zsh_agents` editor panes (`${EDITOR:-nvim} .`) open a terminal
-  frame on the daemon. `SUPER+SHIFT+E` opens a Kitty running `emacsclient -t -a ''` (terminal Emacs is the default
-  everywhere; `emacsclient -c` still gives a GUI frame; `-a ''` starts a daemon if the unit is down).
-- **Terminal first, GUI-identical.** `emacs` in a shell is aliased to `emacsclient -t -a ''` and the
-  launcher's "Emacs" entry (`doom/.local/share/applications/emacs.desktop`, shadowing the vendor one; "Emacs
-  (Client)" stays the GUI entry) runs the same Kitty command as `SUPER+SHIFT+E`; Kitty is truecolor
-  and uses the same Nerd Font, so a terminal frame paints the theme's exact colors (the unit exports
-  `COLORTERM=truecolor`: Emacs sizes a tty frame's palette from the daemon's environment, not the client's,
-  and without it `emacsclient -t` is 256-color), shows the modeline icons (`doom-modeline-icon t`) and, on
-  Emacs 31, gets child-frame popups. `:os tty` gives it mouse, cursor shapes and OSC 52 clipboard. Terminal
-  frames keep the terminal's own background (`+matte/tty-transparent-bg` in `config.el`) so Kitty's
-  opacity shows through; solaire-mode is disabled in `packages.el`, so the dashboard, popups and sidebars
-  keep that same background instead of `bg-alt` (an opaque darker block in terminal frames otherwise).
-- **Terminal inside Emacs:** `:term vterm` (`SPC o t` popup, `SPC o T` here). Its native `vterm-module.so` is
-  compiled on first load without asking (`vterm-always-compile-module t` in `config.el`; needs the installed
-  `libvterm` + `cmake`); a `doom sync` that rebuilds the vterm package drops the `.so` and the next load
-  rebuilds it. No external-terminal command by choice: keep it to vterm.
-- **Project drawer:** `:ui treemacs` (`SPC o p` toggles it, `SPC o P` reveals the current file); the
-  nerd-icons theme renders the same in terminal frames, and Doom wires it to workspaces, projectile, evil and
-  magit. Chosen over neotree (2026-09-08): twice the users, active upstream, incremental redraws and async git
-  status on large trees. A changed module list needs a daemon restart; `M-x doom/reload` does not reload it.
-- **Discord presence:** `elcord` (`packages.el`) talks to Vesktop's arRPC socket
-  (`$XDG_RUNTIME_DIR/discord-ipc-0`). `+matte/elcord-sync` in `config.el` keeps `elcord-mode` on only
-  while a top-level emacsclient frame is open (`server-after-make-frame-hook` / `delete-frame-functions`),
-  because the daemon outlives every frame and would otherwise show Emacs as played all session.
-  `elcord-quiet` hides the 15 s reconnect messages while Vesktop is closed. It broadcasts the buffer name
-  and line to Discord (`elcord-display-buffer-details nil` shows only the mode).
+## Neovim (`nvim/`) — LazyVim in herdr, Claude Code's IDE
+Terminal Neovim (0.12) on **LazyVim**, stowed as `nvim` → `~/.config/nvim` in the LazyVim starter layout.
+Neither LazyVim nor lazy.nvim is vendored: `lua/config/lazy.lua` bootstraps lazy.nvim from its `stable` branch
+and lazy.nvim fetches the rest into `~/.local/share/nvim` (untracked). The LazyVim extras (claudecode, dap and
+test core, neo-tree, inc-rename, the dotnet / python / rust / typescript / json / yaml / markdown / git langs)
+are `import`ed in `lua/config/lazy.lua`; every override or addition is one file per concern in `lua/plugins/`
+(`claude`, `colorscheme`, `discord`, `git`, `lang`, `menu`); logic that can be pure lives in `lua/user/`
+(`menu.lua` builds the right-click items, `herdr.lua` picks the Claude pane) so `make test` can run it headless.
+- **Stow-safe writes.** `lazy-lock.json` and `lazyvim.json` are tracked. lazy.nvim and LazyVim write them in
+  place (no atomic rename), so the stow links survive, and `:Lazy update` shows up as a repo diff to commit.
+  Edit the config at the repo path anyway.
+- **Language servers.** `csharp_ls` and `pyright` come from PATH (`mason = false`: pacman's `pyright` and the
+  AUR's `csharp-ls`, both in `/usr/bin`) and rust-analyzer from PATH via rustaceanvim; everything else is
+  Mason's. csharp-ls rather than the dotnet extra's omnisharp because it is already installed and is the
+  server used before the move; `lua/plugins/lang.lua` sets `omnisharp` and `fsautocomplete` to
+  `enabled = false` and drops `fantomas` from Mason's list. TypeScript is `vtsls` through Mason, so pacman's
+  `typescript-language-server` is no longer used by anything here. `lang.lua` also adds the `qmljs` parser for
+  the Quickshell QML. LazyVim installs missing parsers asynchronously at startup and quitting a short session
+  kills the in-flight compiles (c_sharp, fsharp and gitcommit are the slowest), so a fresh clone runs
+  `make nvim-bootstrap`, which waits for every Mason package and parser. It runs `Lazy! restore`, so it
+  installs the plugin commits in `lazy-lock.json` rather than updating them, and it fails fast: exit 1,
+  listing whatever did not install. It needs `unzip` (Mason's codelldb and stylua) and dotnet (Mason's
+  csharpier is a NuGet package), which arrives only as a dependency of the AUR `csharp-ls`, so install that
+  first (the README deploy block orders it so).
+- **Theme.** `colors/matteblack.lua` is tokyonight `night` re-paletted in `on_colors` with the `kitty.conf`
+  colours (keep the two in step; the terminal colours are `kitty.conf` color0-15, so `:terminal` looks like a
+  Kitty window). tokyonight computes `util.bg`, `util.fg`, its 16 terminal colours and the rainbow before
+  `on_colors` runs, so the file overrides those explicitly; the lualine theme
+  (`lua/lualine/themes/matteblack.lua`) is built straight from the palette because calling tokyonight's own
+  lualine theme re-runs its colour setup and resets `util.bg`. The background is transparent so Kitty's
+  opacity shows through.
+- **Claude Code as the IDE.** `claudecode.nvim` runs with `terminal.provider = "none"`: Claude Code lives in
+  its own herdr pane and Neovim only serves the IDE protocol. Its WebSocket server writes
+  `~/.claude/ide/<port>.lock` naming Neovim's pid and cwd; `claude --ide` (which `agent` passes) connects at
+  startup only when exactly one IDE serves the cwd, and `/ide` connects by hand. The LazyVim extra lazy-loads
+  on its keys, so no server would exist until a key press; `lua/plugins/claude.lua` loads it on `VeryLazy`
+  instead, opens diffs in a new tab (`diff_opts.open_in_new_tab`) and disables the extra's terminal keys
+  (`<leader>ac` / `ar` / `aC`). Keys: `<leader>ab` adds the buffer, `<leader>as` sends the selection (adds the
+  file in neo-tree), `<leader>aa` / `<leader>ad` accept / deny the diff (in the diff tab `:w` accepts and `:q`
+  rejects), `<leader>aS` shows status, and `<leader>af` focuses the Claude pane: `user/herdr.lua` runs
+  `herdr agent list` and takes the claude agent in the same herdr tab first, then one in the same cwd. After a
+  send, `User ClaudeCodeSendComplete` focuses that pane once per send (the event fires once per file, so a
+  pending flag plus `vim.schedule` coalesces them). Two Claude sessions in the same directory both connect
+  to one Neovim at once.
+- **`ide-wait` and the layouts.** The `hdl` / `tdl` AI panes run `ide-wait <dir> 10; <ai>`. The editor
+  pane's command is queued into `hdl`'s own shell and only runs after `hdl` returns, so without the wait
+  Claude would start before Neovim's server exists and miss the `--ide` auto-connect; the wait is bounded at
+  10 s and the AI starts regardless.
+- **Right-click and ctrl+click.** Right-click opens an `nvzone/menu` popup (`lua/plugins/menu.lua`; items in
+  `lua/user/menu.lua`): LSP actions (definition, implementation, type definition, references, rename, code
+  actions, format) when a client is attached; Send Selection to Claude, Cut and Copy in Visual mode; Paste;
+  Add File to Claude; in neo-tree, nvzone's own tree menu instead. From Visual mode the mapping leaves Visual
+  first so `'<` / `'>` are the current selection and the items act on it (otherwise Cut acted on the previous
+  selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain right-click on a pane,
+  so Neovim claims its pane: on `UIEnter` it runs `herdr pane input --pane $HERDR_PANE_ID --right-click pane`
+  (helper `route_right_click` in `lua/user/herdr.lua`, autocmds in `lua/plugins/menu.lua`, augroup
+  `user_herdr_right_click`) and gives the pane back with `--right-click herdr` on `VimSuspend` and
+  `VimLeavePre` (`VimResume` claims it again); right-clicking the pane frame still opens herdr's menu, and
+  shells and other panes keep it. `UIEnter` means headless runs never touch herdr, and a Neovim inside another
+  Neovim's `:terminal` (`$NVIM` set) leaves herdr alone. If Neovim dies without `VimLeavePre` its pane keeps
+  the passthrough: `herdr pane input --current --right-click herdr` restores it.
+- **Git.** lazygit on `<leader>gg` (LazyVim's default; its graph and Worktrees tab), Neogit on `<leader>gn`
+  (`graph_style = "kitty"`), `<leader>gN` for the all-branches commit graph and `<leader>gw` for the worktree
+  popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua
+  module is still `diffview`) under `<leader>gv`: `o` working tree, `m` branch against the default branch,
+  `h` / `H` file / repo history, `c` close. neo-tree shows git markers and `:Neotree git_status` lists the
+  changed files.
+- **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
+  (`$XDG_RUNTIME_DIR/discord-ipc-0`) and shows the file and workspace name, no buttons; it is cleared when
+  Neovim exits. Vesktop is not autostarted and cord's reconnect is off by default, so `plugins/discord.lua`
+  turns it on (5 s interval).
+- **Checks.** `make test` runs `tests/agents/test_ide_wait.py` and `tests/nvim/test_{menu,herdr}.lua`
+  (`nvim --clean -l`) with the other suites; `make nvim-check` runs `tests/nvim/check_{config,integrations,lsp}.lua`
+  headless against the live config, each with a throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the
+  real one, since claudecode.nvim would publish a lock Claude Code sessions then connect to). Both test
+  trees, `tests/nvim/` and `tests/agents/`, sit outside every stow package.
+- **Editor.** `EDITOR` / `VISUAL` are `nvim` (login copy in `uwsm/env`, in-session copy in `modules/envs.lua`),
+  so `git commit` and the `.zsh_agents` editor panes open it. `SUPER+SHIFT+E` runs `kitty --class nvim nvim`;
+  the launcher's Neovim entry is the vendor `nvim.desktop` (`Terminal=true`, so `uwsm-app` finds Kitty
+  through `xdg-terminals.list`).
 
 ## Helper scripts (`localbin/`)
 - `backlight` — the only writer of the panel backlight: `get` / `set N` (linear, 0-100 of the safe
@@ -339,7 +344,14 @@ rename), but edit at the repo path anyway and run `stow-doctor` if a link looks 
   else the first of claude/codex/gemini on `PATH`. `--inline` stays in the current terminal, `--prompt "..."`
   seeds the first message; otherwise it opens a floating kitty (class `agent-tui`, see the window rule).
   It does **not** `cd` anywhere — launching from `$HOME` starts the agent in `$HOME` (by request; Omarchy
-  hopped to `~/Projects` to dodge the harness's workspace-trust prompt, an accepted trade-off here).
+  hopped to `~/Projects` to dodge the harness's workspace-trust prompt, an accepted trade-off here). For
+  claude it passes `--ide`, which connects to Neovim's IDE server at startup when exactly one serves the cwd
+  and is a no-op otherwise.
+- `ide-wait <dir> [timeout_seconds]` — blocks until a Claude Code IDE server serves `<dir>`: some
+  `${CLAUDE_CONFIG_DIR:-~/.claude}/ide/*.lock` lists it in `workspaceFolders` (as given or as its realpath)
+  and names a live `pid`; unreadable or malformed locks are skipped. Polls every 0.2 s, silent. Exit 0 on a
+  match, 1 on timeout (default 10 s), 2 on a usage error, so callers branch on the status; the `hdl` / `tdl`
+  AI panes run it before starting the agent. Tested by `tests/agents/test_ide_wait.py`.
 - `agent-crash` — `agent-crash <pid> [name] [signal]`: turns a coredump PID into an AI diagnosis. Adds
   the `coredumpctl` timestamp, `cd`s to this repo (the only place the agent may fix) and points it at the
   `diagnose-crash` skill. Runnable by hand against any PID in `coredumpctl list`. The prompt marks
@@ -368,7 +380,11 @@ rename), but edit at the repo path anyway and run `stow-doctor` if a link looks 
 function opens with `emulate -L ksh` so the upstream bash (0-based arrays, word splitting) ports verbatim —
 keep that line if you edit one. One deliberate divergence: `hdl`/`hds` end the editor pane's command with
 `; exec ${SHELL:-zsh}` so quitting the editor drops to a shell instead of tearing the pane down (the tmux
-twins type into a persistent shell already and need no such thing). herdr (`herdr-bin`) is installed and
+twins type into a persistent shell already and need no such thing). The editor pane runs `${EDITOR:-nvim} .`
+(`hds` and `tds` run `nvim .` outright), and the AI panes of `hdl` / `tdl` run `ide-wait <dir> 10; <ai>` so
+the agent starts after Neovim's Claude IDE server is up (see Neovim above); only `a` (`agent`) passes
+`--ide`, so `hdl claude` starts a plain `claude` that waits on `ide-wait` but does not auto-connect, and
+`/ide` connects it. herdr (`herdr-bin`) is installed and
 is the daily multiplexer, run inside Kitty; its config (`~/.config/herdr/config.toml`) is not tracked. In a
 bare Kitty shell (`TERM=xterm-kitty`) `ssh` is `kitten ssh`, which copies Kitty's terminfo to the host;
 herdr panes are `xterm-256color` and keep plain ssh. Panes that start optional tools (hunk, opencode) just
