@@ -18,6 +18,12 @@
 -- VimEnter. The plugin step writes the snapshot back, runs `Lazy! restore` against it, compares every pinned
 -- plugin's HEAD with its pin, and leaves lazy-lock.json byte-identical to the snapshot whatever happened.
 --
+-- A plugin in the specs with no line in lazy-lock.json fails the plugin step: lazy's startup install cloned it at
+-- the upstream HEAD and wrote its line, which writing the snapshot back removes, so it would otherwise stay
+-- unpinned without a trace. Pin it by opening Neovim and running `:Lazy restore` (this script left it installed,
+-- so a plain start installs nothing and lazy writes no lockfile), then commit lazy-lock.json. Local (dev or dir)
+-- plugins have no pins and are not checked.
+--
 -- Every step runs even when an earlier one failed. A Mason package that fails to install ends the Mason wait
 -- a few seconds after the last install stops, not after the timeout; parsers wait up to 600 s. Exits 0 when
 -- everything is present; otherwise prints every failure at the end and exits 1.
@@ -88,8 +94,8 @@ local function restore_lockfile()
 end
 
 -- Lazy! restore records task errors per plugin and skips plugins that are not installed, so it never raises, and
--- it tolerates a failed fetch or checkout. So after it, compare every pinned plugin's HEAD with its pin, and
--- add lazy's own minit.lua tests for a missing or errored plugin.
+-- it tolerates a failed fetch or checkout. So after it, compare every pinned plugin's HEAD with its pin, fail a
+-- non-local plugin that has no pin, and add lazy's own minit.lua tests for a missing or errored plugin.
 local function step_plugins()
   -- lazy rewrote the lockfile at startup; put the real pins back and drop its cached copy of them
   restore_lockfile()
@@ -99,12 +105,15 @@ local function step_plugins()
   out("Lazy! restore")
   vim.cmd("Lazy! restore")
 
-  local bad = {}
+  local bad, unpinned = {}, false
   for name, plugin in pairs(require("lazy.core.config").plugins) do
     local pinned = pins[name] and pins[name].commit
     local info = plugin._.installed and require("lazy.manage.git").info(plugin.dir) or nil
     if not plugin._.installed then
       bad[#bad + 1] = name .. " (not installed)"
+    elseif not pinned and not plugin._.is_local then
+      bad[#bad + 1] = name .. " (not in lazy-lock.json)"
+      unpinned = true
     elseif pinned and not (info and info.commit == pinned) then
       bad[#bad + 1] = ("%s (at %s, pinned %s)"):format(name, info and info.commit:sub(1, 7) or "none", pinned:sub(1, 7))
     elseif require("lazy.core.plugin").has_errors(plugin) then
@@ -114,7 +123,13 @@ local function step_plugins()
   table.sort(bad)
   restore_lockfile()
   if #bad > 0 then
-    error("plugins not at their pins: " .. table.concat(bad, ", "), 0)
+    local msg = "plugins not at their pins: " .. table.concat(bad, ", ")
+    if unpinned then
+      msg = msg
+        .. "; to pin a plugin not in lazy-lock.json, open Neovim and run :Lazy restore so lazy writes its pin,"
+        .. " then commit lazy-lock.json"
+    end
+    error(msg, 0)
   end
 end
 
