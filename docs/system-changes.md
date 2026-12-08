@@ -33,7 +33,7 @@ changed. Those entries may be incomplete.
 | `/etc/plymouth/plymouthd.conf` (edited), `/usr/share/plymouth/themes/arch-matte/` | Boot splash theme | 2026-06-23 |
 | `/etc/NetworkManager/conf.d/wifi_backend.conf` | Written at install with `wifi.backend=iwd`; switched to `wifi.backend=wpa_supplicant` | 2026-06-22, 2026-06-23 |
 | `/etc/NetworkManager/conf.d/20-dns.conf` | Cloudflare DNS; tracked in `etc/`, applied by `make dns` | 2026-08-24 |
-| `/etc/bluetooth/main.conf` (edited) | `AutoEnable=false` | 2026-06-23 |
+| `/etc/bluetooth/main.conf` (edited) | `AutoEnable=false`, reapplied by the `.pacnew` merge | 2026-06-23, 2026-11-02 |
 | `/usr/share/icons/Papirus*` | Folder icons recoloured orange by `papirus-folders` | 2026-06-23 |
 | `/etc/modprobe.d/nvidia-power.conf` | `options nvidia NVreg_PreserveVideoMemoryAllocations=1` | 2026-07-03 |
 | `/etc/group` (edited) | `michael` in `gamemode` (2026-07-03) and `docker` (2026-07-13), besides `wheel` from the install | 2026-07-03, 2026-07-13 |
@@ -42,14 +42,43 @@ changed. Those entries may be incomplete.
 | `/etc/docker/daemon.json`, `/etc/containerd/config.toml` | Docker and containerd data on the external Repos drive | 2026-09-03, 2026-09-07 |
 | `/etc/pacman.conf` (edited) | `Color` and `[multilib]` from the install, `ILoveCandy` by hand (`ParallelDownloads = 5` is pacman's shipped default) | 2026-06-22 |
 | `/etc/pacman.d/hooks/99-limine.hook` | From archinstall: copies `BOOTX64.EFI`/`BOOTIA32.EFI` to the ESP fallback path after a limine upgrade | 2026-06-22 |
-| `/etc/fstab` (edited), `/etc/locale.gen` (edited), `/etc/systemd/zram-generator.conf`, `/etc/X11/xorg.conf.d/00-keyboard.conf` | From the install | 2026-06-22 |
+| `/etc/fstab` (edited), `/etc/systemd/zram-generator.conf`, `/etc/X11/xorg.conf.d/00-keyboard.conf` | From the install | 2026-06-22 |
+| `/etc/locale.gen` (edited) | `en_US.UTF-8` enabled at install, reapplied by the `.pacnew` merge | 2026-06-22, 2026-11-02 |
 | ESP `/boot/limine/limine.conf.disabled`, `/boot/EFI/Linux/arch-linux.efi` | The install's Limine config, demoted, and the kernel 7.0.12 UKI it boots (hyphen; the live UKI is `arch_linux.efi`). Not a working recovery path: no matching modules. | 2026-06-23 |
 | NVRAM | Boot0004 deleted; `Limine` entry added by `limine-install` | 2026-06-23 |
 
-Pending `.pacnew` merges, not yet applied: `/etc/bluetooth/main.conf.pacnew` (adds a
-`[ChannelSounding]` section; keep `AutoEnable=false` when merging), `/etc/locale.gen.pacnew` (keep
-`en_US.UTF-8 UTF-8` uncommented when merging), and the two
-`/etc/tpm2-tss/fapi-profiles/*.json.pacnew`.
+## 2026-11-02: `.pacnew` merges
+
+**Why.** Four `.pacnew` files from earlier upgrades were still waiting. None was meant to change
+behaviour; merging them keeps later upgrade diffs small.
+
+**Change.** Each packaged file replaced the live one, with the local setting reapplied first where
+there was one.
+
+```sh
+sudo sed -i 's/^#AutoEnable=true$/AutoEnable=false/' /etc/bluetooth/main.conf.pacnew
+sudo mv /etc/bluetooth/main.conf.pacnew /etc/bluetooth/main.conf
+sudo sed -i 's/^#en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen.pacnew
+sudo mv /etc/locale.gen.pacnew /etc/locale.gen
+cd /etc/tpm2-tss/fapi-profiles
+sudo mv P_ECCP384SHA384.json.pacnew P_ECCP384SHA384.json
+sudo mv P_RSA3072SHA384.json.pacnew P_RSA3072SHA384.json
+```
+
+- `main.conf` gains an empty `[ChannelSounding]` section; `AutoEnable=false` is still its only
+  setting.
+- `locale.gen` still enables only `en_US.UTF-8 UTF-8`, so `locale-gen` was not rerun.
+- The two TPM profiles move off the `TPM2_ALG_*` format. Neither is the default profile
+  (`P_ECCP256SHA256` already had the new format) and the FAPI keystore was empty, so nothing uses
+  them.
+
+**Verified.** `find /etc -name '*.pacnew'` finds nothing, the non-comment lines of both files are as
+above, `locale -a` lists `en_US.utf8`, and both TPM profiles parse as JSON with no `TPM2_ALG_` left.
+bluetoothd was already running when `main.conf` changed, so it reads the new file at its next start.
+
+**Undo.** The replaced files were overwritten, with no copies kept. `main.conf` and `locale.gen` have
+the same settings either way, so there is nothing to restore; the old TPM profiles would have to come
+from a root snapshot taken before this date.
 
 ## 2026-10-17: LUKS prompt on every monitor (early KMS for both GPUs)
 

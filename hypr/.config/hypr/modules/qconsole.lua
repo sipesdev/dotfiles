@@ -15,8 +15,14 @@ local share = 0.5
 -- workspace it came from while misc.initial_workspace_tracking is on. Class
 -- agent-console, NOT agent-tui: the float-agent-tui rule must not float this
 -- window -- the console tiles to fill the workspace the gaps below shape.
-local seed = "[workspace special:console silent] kitty --class agent-console "
-    .. home .. "/.local/bin/agent --inline"
+local console = "special:console"
+local seed = "kitty --class agent-console " .. home .. "/.local/bin/agent --inline"
+
+hl.on("workspace.created", function(workspace)
+    if workspace.addressable_name == console and workspace.is_empty then
+        hl.exec_cmd(seed, { workspace = console .. " silent" })
+    end
+end)
 
 -- Dimming only applies while a special workspace is open, so the console gets
 -- its separation from the workspace underneath for free the rest of the time.
@@ -38,12 +44,11 @@ local function cover(bottom)
     covering = bottom
 
     hl.workspace_rule({
-        workspace = "special:console",
+        workspace = console,
         gaps_in = 0,
         gaps_out = { top = 0, right = 0, bottom = bottom, left = 0 },
         -- No border: the console is set apart by the dimming behind it.
         no_border = true,
-        on_created_empty = seed,
     })
 end
 

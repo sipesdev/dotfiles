@@ -7,10 +7,9 @@
 local home = os.getenv("HOME")
 
 hl.on("hyprland.start", function()
-    -- Wallpaper: start hyprpaper, then set via IPC (conf alone races the
-    -- 4K preload at startup on this build; the IPC setter retries until ready).
+    -- Wallpaper: hyprpaper.conf covers every output, including the eGPU's, which
+    -- can register after hyprpaper has started.
     hl.exec_cmd("hyprpaper")
-    hl.exec_cmd(home .. "/.config/hypr/wallpaper.sh")
 
     -- Status bar + control center (Quickshell). qs-start waits for the eGPU's
     -- external outputs to register before launching -- starting too early
