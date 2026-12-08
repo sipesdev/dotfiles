@@ -242,7 +242,8 @@ and lazy.nvim fetches the rest into `~/.local/share/nvim` (untracked). The LazyV
 test core, neo-tree, inc-rename, the dotnet / python / rust / typescript / json / yaml / markdown / git langs)
 are `import`ed in `lua/config/lazy.lua`; every override or addition is one file per concern in `lua/plugins/`
 (`claude`, `colorscheme`, `discord`, `git`, `lang`, `menu`); logic that can be pure lives in `lua/user/`
-(`menu.lua` builds the right-click items, `herdr.lua` picks the Claude pane) so `make test` can run it headless.
+(`menu.lua` builds the right-click items, `herdr.lua` picks the Claude pane) so `make test` can run it
+headless.
 - **Stow-safe writes.** `lazy-lock.json` and `lazyvim.json` are tracked. lazy.nvim and LazyVim write them in
   place (no atomic rename), so the stow links survive, and `:Lazy update` shows up as a repo diff to commit.
   Edit the config at the repo path anyway.
@@ -250,19 +251,22 @@ are `import`ed in `lua/config/lazy.lua`; every override or addition is one file 
   AUR's `csharp-ls`, both in `/usr/bin`) and rust-analyzer from PATH via rustaceanvim; everything else is
   Mason's. csharp-ls rather than the dotnet extra's omnisharp because it is already installed and is the
   server used before the move; `lua/plugins/lang.lua` sets `omnisharp` and `fsautocomplete` to
-  `enabled = false` and drops `fantomas` from Mason's list. TypeScript is `vtsls` through Mason, so pacman's
-  `typescript-language-server` is no longer used by anything here. `lang.lua` also adds the `qmljs` parser for
-  the Quickshell QML. LazyVim installs missing parsers asynchronously at startup and quitting a short session
-  kills the in-flight compiles (c_sharp, fsharp and gitcommit are the slowest), so a fresh clone runs
-  `make nvim-bootstrap`, which waits for every Mason package and parser. It runs `Lazy! restore`, so it
-  installs the plugin commits in `lazy-lock.json` rather than updating them, and it fails fast: exit 1,
+  `enabled = false` and drops `fantomas` from Mason's list. pyright has no `textDocument/implementation` (Go
+  to Implementation in Python finds nothing, and the menu hides it); basedpyright has had it since 1.34
+  (`vim.g.lazyvim_python_lsp = "basedpyright"`, with `typeCheckingMode = "standard"` to keep pyright's
+  diagnostics), and pyright was kept by choice on 2026-12-07. TypeScript is `vtsls` through Mason, so
+  pacman's `typescript-language-server` is no longer used by anything here. `lang.lua` also adds the `qmljs`
+  parser for the Quickshell QML. LazyVim installs missing parsers asynchronously at startup and quitting a
+  short session kills the in-flight compiles (c_sharp, fsharp and gitcommit are the slowest), so a fresh
+  clone runs `make nvim-bootstrap`, which waits for every Mason package and parser. It runs `Lazy! restore`,
+  so it installs the plugin commits in `lazy-lock.json` rather than updating them, and it fails fast: exit 1,
   listing whatever did not install. It needs `unzip` (Mason's codelldb and stylua) and dotnet (Mason's
   csharpier is a NuGet package), which arrives only as a dependency of the AUR `csharp-ls`, so install that
-  first (the README deploy block orders it so). The script runs through `--cmd` (`nvim --headless --cmd
-  "luafile tests/nvim/bootstrap.lua"`, which the make target does) because lazy.nvim installs missing plugins
-  at startup and then rewrites `lazy-lock.json` from whatever it checked out; the script snapshots the file
-  before `init.lua`, restores the snapshot's pins, names any plugin left off its pin, and leaves the file
-  byte-identical. Run with `-c` it refuses.
+  first (the README deploy block orders it so). The script runs through `--cmd`
+  (`nvim --headless --cmd "luafile tests/nvim/bootstrap.lua"`, which the make target does) because lazy.nvim
+  installs missing plugins at startup and then rewrites `lazy-lock.json` from whatever it checked out; the
+  script snapshots the file before `init.lua`, restores the snapshot's pins, names any plugin left off its
+  pin, and leaves the file byte-identical. Run with `-c` it refuses.
 - **Theme.** `colors/matteblack.lua` is tokyonight `night` re-paletted in `on_colors` with the `kitty.conf`
   colours (keep the two in step; the terminal colours are `kitty.conf` color0-15, so `:terminal` looks like a
   Kitty window). tokyonight computes `util.bg`, `util.fg`, its 16 terminal colours and the rainbow before
@@ -288,19 +292,21 @@ are `import`ed in `lua/config/lazy.lua`; every override or addition is one file 
   Claude would start before Neovim's server exists and miss the `--ide` auto-connect; the wait is bounded at
   10 s and the AI starts regardless.
 - **Right-click and ctrl+click.** Right-click opens an `nvzone/menu` popup (`lua/plugins/menu.lua`; items in
-  `lua/user/menu.lua`): LSP actions (definition, implementation, type definition, references, rename, code
-  actions, format) when a client is attached; Send Selection to Claude, Cut and Copy in Visual mode; Paste;
-  Add File to Claude; in neo-tree, nvzone's own tree menu instead. From Visual mode the mapping leaves Visual
-  first so `'<` / `'>` are the current selection and the items act on it (otherwise Cut acted on the previous
-  selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain right-click on a pane,
-  so Neovim claims its pane: on `UIEnter` it runs `herdr pane input --pane $HERDR_PANE_ID --right-click pane`
-  (helper `route_right_click` in `lua/user/herdr.lua`, autocmds in `lua/plugins/menu.lua`, augroup
-  `user_herdr_right_click`) and gives the pane back with `--right-click herdr` on `VimSuspend` and
-  `VimLeavePre` (`VimResume` claims it again); right-clicking the pane frame still opens herdr's menu, and
-  shells and other panes keep it. Neovim hands back only a pane it claimed, so headless runs (bootstrap,
-  `nvim-check`) and a Neovim started from `:!` or `system()` (which do not set `$NVIM`) never touch herdr;
-  a Neovim in another Neovim's `:terminal` (`$NVIM` set) never claims. If Neovim dies without `VimLeavePre`
-  its pane keeps the passthrough: `herdr pane input --current --right-click herdr` restores it.
+  `lua/user/menu.lua`): only the LSP actions an attached client supports (definition, implementation, type
+  definition, references, rename, code actions; `client:supports_method` per item), plus Format Document
+  always, since it goes through LazyVim's formatter chain; Send Selection to Claude, Cut and Copy in Visual
+  mode; Paste; Add File to Claude; in neo-tree, nvzone's own tree menu instead. From Visual mode the mapping
+  leaves Visual first so `'<` / `'>` are the current selection and the items act on it (otherwise Cut acted
+  on the previous selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain
+  right-click on a pane, so Neovim claims its pane: on `UIEnter` it runs
+  `herdr pane input --pane $HERDR_PANE_ID --right-click pane` (helper `route_right_click` in
+  `lua/user/herdr.lua`, autocmds in `lua/plugins/menu.lua`, augroup `user_herdr_right_click`) and gives the
+  pane back with `--right-click herdr` on `VimSuspend` and `VimLeavePre` (`VimResume` claims it again);
+  right-clicking the pane frame still opens herdr's menu, and shells and other panes keep it. Neovim hands
+  back only a pane it claimed, so headless runs (bootstrap, `nvim-check`) and a Neovim started from `:!` or
+  `system()` (which do not set `$NVIM`) never touch herdr; a Neovim in another Neovim's `:terminal` (`$NVIM`
+  set) never claims. If Neovim dies without `VimLeavePre` its pane keeps the passthrough:
+  `herdr pane input --current --right-click herdr` restores it.
 - **Git.** lazygit on `<leader>gg` (LazyVim's default; its graph and Worktrees tab), Neogit on `<leader>gn`
   (`graph_style = "kitty"`), `<leader>gN` for the all-branches commit graph and `<leader>gw` for the worktree
   popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua
