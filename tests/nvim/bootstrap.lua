@@ -1,15 +1,17 @@
 -- Installs everything the LazyVim config in nvim/.config/nvim needs before tests/nvim/check_*.lua run:
--- plugins (Lazy! sync), then every Mason package LazyVim asks for. mason-lspconfig skips its own
--- ensure_installed when headless, so the package list is rebuilt here the way LazyVim's nvim-lspconfig
--- config does.
+-- plugins (Lazy! sync), every Mason package LazyVim asks for, then every treesitter parser in
+-- nvim-treesitter's ensure_installed. mason-lspconfig skips its own ensure_installed when headless, so the
+-- package list is rebuilt here the way LazyVim's nvim-lspconfig config does. LazyVim installs parsers
+-- asynchronously at startup, and quitting kills a download or compile that is still running, so a session
+-- that exits early leaves parsers missing; this script waits for them instead.
 --
 -- Run from the repo root inside the isolated env (XDG_CONFIG_HOME/nvim linked to nvim/.config/nvim, the
 -- XDG data/state/cache dirs and CLAUDE_CONFIG_DIR in a scratch dir):
 --
 --   nvim --headless -c "luafile tests/nvim/bootstrap.lua"
 --
--- Waits up to 600 s. Exits 0 when every requested package is installed; otherwise prints the missing names
--- and exits 1.
+-- Waits up to 600 s each for Mason and for the parsers. Exits 0 when every requested package and parser is
+-- installed; otherwise prints the missing names and exits 1.
 
 local TIMEOUT_MS = 600 * 1000
 
@@ -101,4 +103,32 @@ if #left > 0 then
   return
 end
 out("all " .. #packages .. " Mason packages installed")
+
+-- Treesitter parsers. install() skips what is installed and, per language, waits for an install LazyVim's
+-- startup already began, so calling it is safe alongside that.
+require("lazy").load({ plugins = { "nvim-treesitter" } })
+local TS = require("nvim-treesitter")
+local langs = vim.deepcopy(opts_of("nvim-treesitter").ensure_installed or {})
+table.sort(langs)
+out("Treesitter parsers: " .. table.concat(langs, ", "))
+
+local ok, err = pcall(function()
+  TS.install(langs, { summary = true }):wait(TIMEOUT_MS)
+end)
+if not ok then
+  out("treesitter install raised: " .. tostring(err))
+end
+
+local have = {}
+for _, lang in ipairs(TS.get_installed("parsers")) do
+  have[lang] = true
+end
+local lacking = vim.tbl_filter(function(lang)
+  return not have[lang]
+end, langs)
+if #lacking > 0 then
+  fail("treesitter parsers not installed: " .. table.concat(lacking, ", "))
+  return
+end
+out("all " .. #langs .. " treesitter parsers installed")
 vim.cmd("qa!")

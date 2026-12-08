@@ -178,6 +178,63 @@ check("fsautocomplete is not enabled", function()
   eq(vim.lsp.is_enabled("fsautocomplete"), false)
 end)
 
+-- Terminal palette and blend base ------------------------------------------------------------------------
+-- tokyonight builds colors.terminal (vim.g.terminal_color_*) and sets tokyonight.util.bg, the base its blends
+-- mix against, from its own palette before on_colors runs, so recolouring in on_colors alone leaves both on
+-- tokyonight-night. The terminal colours must be kitty's, so :terminal looks like a Kitty window.
+
+-- kitty.conf from this repo, located from this script (tests/nvim/check_config.lua -> repo root).
+local kitty_conf = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h")
+  .. "/kitty/.config/kitty/kitty.conf"
+
+-- { [0] = "#333333", ..., [15] = "#ffffff" }: the colorN lines of kitty.conf.
+local function kitty_palette()
+  local palette = {}
+  for line in io.lines(kitty_conf) do
+    local n, hex = line:match("^%s*color(%d+)%s+(#%x+)")
+    if n then
+      palette[tonumber(n)] = hex
+    end
+  end
+  return palette
+end
+
+check("terminal colours 0-15 match kitty.conf color0-color15", function()
+  local palette = kitty_palette()
+  local wrong = {}
+  for i = 0, 15 do
+    if not palette[i] then
+      error("no color" .. i .. " line in " .. kitty_conf, 0)
+    end
+    local got = vim.g["terminal_color_" .. i]
+    if type(got) ~= "string" or got:lower() ~= palette[i]:lower() then
+      wrong[#wrong + 1] =
+        string.format("terminal_color_%d is %s, kitty color%d is %s", i, vim.inspect(got), i, palette[i])
+    end
+  end
+  if #wrong > 0 then
+    error(table.concat(wrong, "; "), 0)
+  end
+end)
+
+check("tokyonight blends against #121212 (tokyonight.util.bg)", function()
+  local bg = require("tokyonight.util").bg
+  eq(type(bg) == "string" and bg:lower() or bg, "#121212")
+end)
+
+-- Treesitter parsers -------------------------------------------------------------------------------------
+
+for _, lang in ipairs({ "c_sharp", "gitcommit", "qmljs" }) do
+  check("treesitter parser " .. lang .. " loads", function()
+    local ok, loaded, err = pcall(vim.treesitter.language.add, lang)
+    if not ok then
+      error("vim.treesitter.language.add raised: " .. tostring(loaded), 0)
+    elseif not loaded then
+      error("vim.treesitter.language.add returned " .. vim.inspect(loaded) .. ": " .. tostring(err), 0)
+    end
+  end)
+end
+
 -- Runner -------------------------------------------------------------------------------------------------
 
 local function out(line)

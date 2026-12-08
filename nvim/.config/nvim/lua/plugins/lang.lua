@@ -3,7 +3,7 @@ return {
     "neovim/nvim-lspconfig",
     opts = {
       servers = {
-        -- from PATH (/usr/bin), not Mason
+        -- from PATH, not Mason (pacman's copies in /usr/bin when Neovim starts outside an nvm shell)
         csharp_ls = { mason = false },
         pyright = { mason = false },
         -- csharp_ls and pyright replace these

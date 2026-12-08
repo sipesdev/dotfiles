@@ -1,7 +1,7 @@
 -- lualine theme for the matteblack colorscheme (LazyVim's lualine uses theme = "auto", which resolves
--- lualine.themes.<colors_name>). Tokyonight's theme provides the structure; the colours are the palette.
-local theme = require("lualine.themes._tokyonight").get("night")
-
+-- lualine.themes.<colors_name>). Same section layout as tokyonight's theme, but built from the palette
+-- directly: tokyonight's own theme calls its colors setup, which resets tokyonight.util.bg to the
+-- tokyonight-night background that colors/matteblack.lua overrides.
 local accent, fg, bg, bg_alt, border = "#e68e0d", "#bebebe", "#121212", "#0e0e0e", "#333333"
 
 local function mode(a_bg)
@@ -11,8 +11,8 @@ local function mode(a_bg)
   }
 end
 
-return vim.tbl_deep_extend("force", theme, {
-  normal = vim.tbl_deep_extend("force", mode(accent), { c = { bg = bg_alt, fg = "#8a8a8d" } }),
+local theme = {
+  normal = mode(accent),
   insert = mode("#FFC107"),
   command = mode("#f59e0b"),
   visual = mode("#c678dd"),
@@ -23,4 +23,7 @@ return vim.tbl_deep_extend("force", theme, {
     b = { bg = bg_alt, fg = border, gui = "bold" },
     c = { bg = bg_alt, fg = border },
   },
-})
+}
+theme.normal.c = { bg = bg_alt, fg = "#8a8a8d" }
+
+return theme

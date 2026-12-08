@@ -1,6 +1,7 @@
--- Matte black: tokyonight night recoloured with the palette from kitty.conf and Doom's matte-black theme
--- (doom/.config/doom/themes/matte-black-theme.el). Change a colour there, change it here.
-local blend = require("tokyonight.util").blend
+-- Matte black: tokyonight night recoloured with the palette from kitty/.config/kitty/kitty.conf. Change a
+-- colour there, change it here.
+local util = require("tokyonight.util")
+local blend = util.blend
 
 require("tokyonight").load({
   style = "night",
@@ -8,6 +9,10 @@ require("tokyonight").load({
   styles = { sidebars = "transparent", floats = "transparent" },
   on_colors = function(colors)
     local bg = "#121212"
+
+    -- tokyonight sets util.bg (the base every blend_bg group mixes against) from its own bg before on_colors
+    -- runs, so this must come first or ~50 groups keep blending with #1a1b26
+    util.bg = bg
 
     colors.bg = bg
     colors.bg_dark = "#0e0e0e"
@@ -61,6 +66,35 @@ require("tokyonight").load({
     colors.warning = "#FFC107"
     colors.info = "#7aa2f7"
     colors.hint = "#f59e0b"
+    colors.rainbow = {
+      colors.blue,
+      colors.yellow,
+      colors.green,
+      colors.teal,
+      colors.magenta,
+      colors.purple,
+      colors.orange,
+      colors.red,
+    }
+    -- vim.g.terminal_color_*: kitty.conf color0-color15, so :terminal looks like a Kitty window
+    colors.terminal = {
+      black = "#333333",
+      red = "#D35F5F",
+      green = "#FFC107",
+      yellow = "#e68e0d",
+      blue = "#5e81ac",
+      magenta = "#b48ead",
+      cyan = "#bebebe",
+      white = "#bebebe",
+      black_bright = "#8a8a8d",
+      red_bright = "#b91c1c",
+      green_bright = "#f59e0b",
+      yellow_bright = "#FFC107",
+      blue_bright = "#7aa2f7",
+      magenta_bright = "#c678dd",
+      cyan_bright = "#eaeaea",
+      white_bright = "#ffffff",
+    }
     colors.diff = {
       add = blend(colors.git.add, 0.25, bg),
       delete = blend(colors.git.delete, 0.25, bg),
