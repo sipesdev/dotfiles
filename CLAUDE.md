@@ -314,14 +314,22 @@ headless.
   `h` / `H` file / repo history, `c` close. neo-tree shows git markers and `:Neotree git_status` lists the
   changed files.
 - **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
+- **Clipboard keys.** `lua/config/keymaps.lua` maps Ctrl+C to copy into the `+` register (the selection in
+  Visual mode, the current line in Normal mode) and Ctrl+V to paste it (Normal `"+P`; Visual `"+P`, which
+  replaces the selection without overwriting the clipboard; Insert and the command line insert it literally).
+  Ctrl+Q is Vim's built-in Visual-block alias (and literal insert in Insert mode) and takes over from Ctrl+V.
+  Terminal mode is left alone so lazygit and shells still get Ctrl+C, and buffer-local `<C-c><C-c>` maps
+  (Neogit's commit editor) still win. Tested by `tests/nvim/check_keymaps.lua` with an in-memory clipboard
+  provider, so nothing reaches the Wayland clipboard.
   (`$XDG_RUNTIME_DIR/discord-ipc-0`) and shows the file and workspace name, no buttons; it is cleared when
   Neovim exits. Vesktop is not autostarted and cord's reconnect is off by default, so `plugins/discord.lua`
   turns it on (5 s interval).
 - **Checks.** `make test` runs `tests/agents/test_ide_wait.py` and `tests/nvim/test_{menu,herdr}.lua`
-  (`nvim --clean -l`) with the other suites; `make nvim-check` runs `tests/nvim/check_{config,integrations,lsp}.lua`
-  headless against the live config, each with a throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the
-  real one, since claudecode.nvim would publish a lock Claude Code sessions then connect to). Both test
-  trees, `tests/nvim/` and `tests/agents/`, sit outside every stow package.
+  (`nvim --clean -l`) with the other suites; `make nvim-check` runs
+  `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
+  throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
+  publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
+  sit outside every stow package.
 - **Editor.** `EDITOR` / `VISUAL` are `nvim` (login copy in `uwsm/env`, in-session copy in `modules/envs.lua`),
   so `git commit` and the `.zsh_agents` editor panes open it. `SUPER+SHIFT+E` runs `kitty --class nvim nvim`;
   the launcher's Neovim entry is the vendor `nvim.desktop` (`Terminal=true`, so `uwsm-app` finds Kitty
