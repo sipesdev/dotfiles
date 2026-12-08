@@ -47,7 +47,7 @@ agents-setup:
 # after a fresh clone). nvim-check exercises the live config; check_integrations
 # refuses to run without a throwaway CLAUDE_CONFIG_DIR, hence the mktemp.
 nvim-bootstrap:
-	nvim --headless -c "luafile tests/nvim/bootstrap.lua"
+	nvim --headless --cmd "luafile tests/nvim/bootstrap.lua"
 
 nvim-check:
 	@d=$$(mktemp -d); trap 'rm -r "$$d"' EXIT; \

@@ -6,10 +6,17 @@
 -- parsers asynchronously at startup, and quitting kills a download or compile that is still running, so a
 -- session that exits early leaves parsers missing; this script waits for them instead.
 --
--- Run from the repo root (`make nvim-bootstrap`), or inside the isolated env (XDG_CONFIG_HOME/nvim linked to
+-- Run from the repo root as `make nvim-bootstrap`, or inside the isolated env (XDG_CONFIG_HOME/nvim linked to
 -- nvim/.config/nvim, the XDG data/state/cache dirs and CLAUDE_CONFIG_DIR in a scratch dir):
 --
---   nvim --headless -c "luafile tests/nvim/bootstrap.lua"
+--   nvim --headless --cmd "luafile tests/nvim/bootstrap.lua"
+--
+-- It must be --cmd, not -c: lazy's startup install of missing plugins (lockfile = true) runs inside init.lua,
+-- before any -c command, and ends by rewriting lazy-lock.json from whatever it checked out (a pin that no
+-- longer exists upstream becomes the upstream HEAD, a failed clone drops the plugin's line) and caching that
+-- copy. --cmd runs before init.lua, so the script can snapshot the real pins first and then run its steps from
+-- VimEnter. The plugin step writes the snapshot back, runs `Lazy! restore` against it, compares every pinned
+-- plugin's HEAD with its pin, and leaves lazy-lock.json byte-identical to the snapshot whatever happened.
 --
 -- Every step runs even when an earlier one failed. A Mason package that fails to install ends the Mason wait
 -- a few seconds after the last install stops, not after the timeout; parsers wait up to 600 s. Exits 0 when
@@ -35,42 +42,79 @@ local function opts_of(plugin)
   return require("lazy.core.plugin").values(require("lazy.core.config").plugins[plugin], "opts", false)
 end
 
--- Lazy! restore records task errors per plugin and skips plugins that are not installed, so it never raises, and
--- it tolerates a failed fetch or checkout and then rewrites the lockfile from whatever is checked out. So read
--- the lockfile first and compare every pinned plugin's HEAD with its pin afterwards (plus lazy's own minit.lua
--- test for missing or errored plugins). On a mismatch the original lockfile text is put back, so a failed
--- bootstrap does not leave the tracked lazy-lock.json modified.
-local function step_plugins()
-  local lockfile = require("lazy.core.config").options.lockfile
-  local fd = io.open(lockfile, "r")
-  local original = fd and fd:read("*a")
-  if fd then
-    fd:close()
+local INVOCATION = 'nvim --headless --cmd "luafile tests/nvim/bootstrap.lua"'
+
+local function read_file(path)
+  local fd = io.open(path, "rb")
+  if not fd then
+    return nil
   end
-  local pins = original and vim.json.decode(original) or {}
+  local data = fd:read("*a")
+  fd:close()
+  return data
+end
+
+-- Writes in place (no rename), so a stow symlink to the repo's lockfile survives.
+local function write_file(path, data)
+  local fd = io.open(path, "wb")
+  if not fd then
+    return false
+  end
+  fd:write(data)
+  fd:close()
+  return true
+end
+
+-- Snapshot of lazy-lock.json, taken before init.lua runs (see the header).
+local lockfile = vim.fn.stdpath("config") .. "/lazy-lock.json"
+local snapshot = read_file(lockfile)
+local pins = {} ---@type table<string, { commit: string }>
+if snapshot then
+  local ok, decoded = pcall(vim.json.decode, snapshot)
+  pins = ok and type(decoded) == "table" and decoded or {}
+end
+
+if package.loaded["lazy"] or not snapshot or next(pins) == nil then
+  out("FAIL - run this script as: " .. INVOCATION)
+  out("        (--cmd, so it runs before init.lua; " .. lockfile .. " must exist and hold pins)")
+  vim.cmd("cquit 1")
+  return
+end
+
+local function restore_lockfile()
+  if read_file(lockfile) ~= snapshot and not write_file(lockfile, snapshot) then
+    error("could not write " .. lockfile .. " back", 0)
+  end
+end
+
+-- Lazy! restore records task errors per plugin and skips plugins that are not installed, so it never raises, and
+-- it tolerates a failed fetch or checkout. So after it, compare every pinned plugin's HEAD with its pin, and
+-- add lazy's own minit.lua tests for a missing or errored plugin.
+local function step_plugins()
+  -- lazy rewrote the lockfile at startup; put the real pins back and drop its cached copy of them
+  restore_lockfile()
+  local lock = require("lazy.manage.lock")
+  lock._loaded, lock.lock = false, {}
 
   out("Lazy! restore")
   vim.cmd("Lazy! restore")
 
   local bad = {}
   for name, plugin in pairs(require("lazy.core.config").plugins) do
-    local info = plugin._.installed and require("lazy.manage.git").info(plugin.dir) or nil
     local pinned = pins[name] and pins[name].commit
-    local off_pin = pinned and not (info and info.commit == pinned)
-    if not plugin._.installed or require("lazy.core.plugin").has_errors(plugin) or off_pin then
-      bad[#bad + 1] = name
+    local info = plugin._.installed and require("lazy.manage.git").info(plugin.dir) or nil
+    if not plugin._.installed then
+      bad[#bad + 1] = name .. " (not installed)"
+    elseif pinned and not (info and info.commit == pinned) then
+      bad[#bad + 1] = ("%s (at %s, pinned %s)"):format(name, info and info.commit:sub(1, 7) or "none", pinned:sub(1, 7))
+    elseif require("lazy.core.plugin").has_errors(plugin) then
+      bad[#bad + 1] = name .. " (task errors)"
     end
   end
   table.sort(bad)
+  restore_lockfile()
   if #bad > 0 then
-    if original then
-      local out_fd = io.open(lockfile, "w")
-      if out_fd then
-        out_fd:write(original)
-        out_fd:close()
-      end
-    end
-    error("plugins not installed, not at their pinned commit, or restored with errors: " .. table.concat(bad, ", "), 0)
+    error("plugins not at their pins: " .. table.concat(bad, ", "), 0)
   end
 end
 
@@ -216,24 +260,33 @@ local function step_parsers()
   out("all " .. #langs .. " treesitter parsers installed")
 end
 
-for _, s in ipairs({
-  { "plugins", step_plugins },
-  { "Mason", step_mason },
-  { "treesitter", step_parsers },
-}) do
-  local ok, err = pcall(s[2])
+local function run()
+  for _, step in ipairs({
+    { "plugins", step_plugins },
+    { "Mason", step_mason },
+    { "treesitter", step_parsers },
+  }) do
+    local ok, err = pcall(step[2])
+    if not ok then
+      record(step[1] .. " step: " .. tostring(err))
+    end
+  end
+
+  local ok, err = pcall(restore_lockfile)
   if not ok then
-    record(s[1] .. " step: " .. tostring(err))
+    record("lockfile: " .. tostring(err))
+  end
+
+  if #failures > 0 then
+    out(("bootstrap failed, %d problem(s):"):format(#failures))
+    for _, msg in ipairs(failures) do
+      out("  - " .. msg)
+    end
+    vim.cmd("cquit 1")
+  else
+    out("bootstrap complete")
+    vim.cmd("qa!")
   end
 end
 
-if #failures > 0 then
-  out(("bootstrap failed, %d problem(s):"):format(#failures))
-  for _, msg in ipairs(failures) do
-    out("  - " .. msg)
-  end
-  vim.cmd("cquit 1")
-else
-  out("bootstrap complete")
-  vim.cmd("qa!")
-end
+vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = run })
