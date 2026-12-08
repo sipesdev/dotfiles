@@ -23,16 +23,17 @@ _herdr_split() {
 }
 
 # Create a Herdr Dev Layout with editor, ai, and terminal
-# Usage: hdl <c|cx|codex|other_ai> [<second_ai>]
+# Usage: hdl <a|claude|codex|other_ai> [<second_ai>]
 hdl() {
   emulate -L ksh
-  [[ -z $1 ]] && { echo "Usage: hdl <c|cx|codex|other_ai> [<second_ai>]"; return 1; }
+  [[ -z $1 ]] && { echo "Usage: hdl <a|claude|codex|other_ai> [<second_ai>]"; return 1; }
   [[ -z $HERDR_PANE_ID ]] && { echo "You must start herdr to use hdl."; return 1; }
 
   local current_dir="${PWD}"
   local editor_pane ai_pane ai2_pane
   local ai="$1"
   local ai2="${2:-}"
+  local ai_command
 
   # Use HERDR_PANE_ID for the pane we're running in (stable even if focus moves)
   editor_pane="$HERDR_PANE_ID"
@@ -49,11 +50,15 @@ hdl() {
   # If second AI provided, split the AI pane vertically
   if [[ -n $ai2 ]]; then
     ai2_pane=$(_herdr_split "$ai_pane" down 0.5 "$current_dir")
-    herdr pane run "$ai2_pane" "$ai2" >/dev/null
+    printf -v ai_command 'ide-wait %q 10; %s' "$current_dir" "$ai2"
+    herdr pane run "$ai2_pane" "$ai_command" >/dev/null
   fi
 
-  # Run ai in the right pane
-  herdr pane run "$ai_pane" "$ai" >/dev/null
+  # Run ai in the right pane. The editor pane's command below is queued into
+  # this very shell and only runs after hdl returns, so the AI panes wait
+  # (10 s at most) for the editor's Claude IDE server before they start.
+  printf -v ai_command 'ide-wait %q 10; %s' "$current_dir" "$ai"
+  herdr pane run "$ai_pane" "$ai_command" >/dev/null
 
   # Run nvim in the left pane; fall back to a shell when the editor exits, so
   # quitting it does not collapse the pane (pane run shell-parses the string)
@@ -85,10 +90,10 @@ hds() {
 }
 
 # Create multiple hdl tabs with one per subdirectory in the current directory
-# Usage: hdlm <c|cx|codex|other_ai> [<second_ai>]
+# Usage: hdlm <a|claude|codex|other_ai> [<second_ai>]
 hdlm() {
   emulate -L ksh
-  [[ -z $1 ]] && { echo "Usage: hdlm <c|cx|codex|other_ai> [<second_ai>]"; return 1; }
+  [[ -z $1 ]] && { echo "Usage: hdlm <a|claude|codex|other_ai> [<second_ai>]"; return 1; }
   [[ -z $HERDR_PANE_ID ]] && { echo "You must start herdr to use hdlm."; return 1; }
 
   local ai="$1"
@@ -168,16 +173,17 @@ hsl() {
 }
 
 # Create a Tmux Dev Layout with editor, ai, and terminal
-# Usage: tdl <c|cx|codex|other_ai> [<second_ai>]
+# Usage: tdl <a|claude|codex|other_ai> [<second_ai>]
 tdl() {
   emulate -L ksh
-  [[ -z $1 ]] && { echo "Usage: tdl <c|cx|codex|other_ai> [<second_ai>]"; return 1; }
+  [[ -z $1 ]] && { echo "Usage: tdl <a|claude|codex|other_ai> [<second_ai>]"; return 1; }
   [[ -z $TMUX ]] && { echo "You must start tmux to use tdl."; return 1; }
 
   local current_dir="${PWD}"
   local editor_pane ai_pane ai2_pane
   local ai="$1"
   local ai2="$2"
+  local ai_command
 
   # Use TMUX_PANE for the pane we're running in (stable even if active window changes)
   editor_pane="$TMUX_PANE"
@@ -194,11 +200,14 @@ tdl() {
   # If second AI provided, split the AI pane vertically
   if [[ -n $ai2 ]]; then
     ai2_pane=$(tmux split-window -v -t "$ai_pane" -c "$current_dir" -P -F '#{pane_id}')
-    tmux send-keys -t "$ai2_pane" "$ai2" C-m
+    printf -v ai_command 'ide-wait %q 10; %s' "$current_dir" "$ai2"
+    tmux send-keys -t "$ai2_pane" "$ai_command" C-m
   fi
 
-  # Run ai in the right pane
-  tmux send-keys -t "$ai_pane" "$ai" C-m
+  # Run ai in the right pane, after the editor's Claude IDE server is up
+  # (10 s at most), so the agent connects to it at startup
+  printf -v ai_command 'ide-wait %q 10; %s' "$current_dir" "$ai"
+  tmux send-keys -t "$ai_pane" "$ai_command" C-m
 
   # Run nvim in the left pane
   tmux send-keys -t "$editor_pane" "${EDITOR:-nvim} ." C-m
@@ -236,10 +245,10 @@ tds() {
 }
 
 # Create multiple tdl windows with one per subdirectory in the current directory
-# Usage: tdlm <c|cx|codex|other_ai> [<second_ai>]
+# Usage: tdlm <a|claude|codex|other_ai> [<second_ai>]
 tdlm() {
   emulate -L ksh
-  [[ -z $1 ]] && { echo "Usage: tdlm <c|cx|codex|other_ai> [<second_ai>]"; return 1; }
+  [[ -z $1 ]] && { echo "Usage: tdlm <a|claude|codex|other_ai> [<second_ai>]"; return 1; }
   [[ -z $TMUX ]] && { echo "You must start tmux to use tdlm."; return 1; }
 
   local ai="$1"
