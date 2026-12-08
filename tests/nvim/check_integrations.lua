@@ -21,8 +21,8 @@
 
 local LOCK_TIMEOUT_MS = 5000
 
--- What user.herdr.focus_claude() tells the user outside herdr, before it would run herdr.
-local FOCUS_NOTICE = "Not running inside herdr"
+-- How long a focus_claude() call may lag the event that asks for it (a scheduled or deferred focus).
+local FOCUS_WAIT_MS = 200
 
 vim.env.HERDR_PANE_ID = nil
 vim.env.HERDR_TAB_ID = nil
@@ -73,27 +73,48 @@ local function rhs_of(map)
   return map.rhs or "<Lua callback>"
 end
 
--- Runs fn with vim.notify recorded; returns the messages.
-local function notices_of(fn)
-  local seen = {} ---@type string[]
-  local notify = vim.notify
-  vim.notify = function(msg)
-    seen[#seen + 1] = tostring(msg)
+-- Runs fn with user.herdr.focus_claude replaced by a counter, then keeps counting for FOCUS_WAIT_MS (or until
+-- done(calls) is true), so a scheduled or deferred focus is counted too. Returns the number of calls. It sees
+-- callers that look focus_claude up on the module when they call it (require("user.herdr").focus_claude()).
+-- Counting vim.notify warnings instead is unreliable: noice.nvim installs its own vim.notify shortly after
+-- VeryLazy, and a deferred focus can land after that.
+local function focus_calls_during(fn, done)
+  local herdr = require("user.herdr")
+  local real = herdr.focus_claude
+  local calls = 0
+  herdr.focus_claude = function()
+    calls = calls + 1
+    return true
   end
-  local ok, err = pcall(fn)
-  vim.notify = notify
+  local ok, err = pcall(function()
+    fn()
+    vim.wait(FOCUS_WAIT_MS, function()
+      return done ~= nil and done(calls)
+    end, 10)
+  end)
+  herdr.focus_claude = real
   if not ok then
     error(err, 0)
   end
-  return seen
+  return calls
 end
 
--- Runs fn and fails unless it reached user.herdr.focus_claude(), which outside herdr only warns.
+-- Runs fn and fails unless it called user.herdr.focus_claude().
 local function expect_focus_claude(fn)
-  local seen = notices_of(fn)
-  if not vim.tbl_contains(seen, FOCUS_NOTICE) then
-    error(string.format("no %q notice from focus_claude(); notices: %s", FOCUS_NOTICE, vim.inspect(seen)), 0)
+  local calls = focus_calls_during(fn, function(n)
+    return n > 0
+  end)
+  if calls == 0 then
+    error(string.format("focus_claude() was not called within %d ms", FOCUS_WAIT_MS), 0)
   end
+end
+
+local function fire_send_complete(file_path)
+  vim.api.nvim_exec_autocmds("User", {
+    pattern = "ClaudeCodeSendComplete",
+    modeline = false,
+    data = { file_path = file_path, context = "check_integrations" },
+  })
 end
 
 local function check_mapped(lhs, mode)
@@ -213,12 +234,21 @@ check("User ClaudeCodeSendComplete runs user.herdr.focus_claude()", function()
     error("no User ClaudeCodeSendComplete autocmd", 0)
   end
   expect_focus_claude(function()
-    vim.api.nvim_exec_autocmds("User", {
-      pattern = "ClaudeCodeSendComplete",
-      modeline = false,
-      data = { file_path = "check_integrations.lua", context = "check_integrations" },
-    })
+    fire_send_complete("check_integrations.lua")
   end)
+end)
+
+-- claudecode.nvim fires the event once per file of a multi-file send, all on one tick, and each focus_claude()
+-- makes two blocking herdr calls.
+check("User ClaudeCodeSendComplete fired 3 times in one tick runs user.herdr.focus_claude() once", function()
+  local calls = focus_calls_during(function()
+    for _, file_path in ipairs({ "a.lua", "b.lua", "c.lua" }) do
+      fire_send_complete(file_path)
+    end
+  end)
+  if calls ~= 1 then
+    error(string.format("focus_claude() ran %d times within %d ms, expected 1", calls, FOCUS_WAIT_MS), 0)
+  end
 end)
 
 -- Git ---------------------------------------------------------------------------------------------------------
@@ -264,6 +294,12 @@ check("cord.nvim is lazy: event VeryLazy, not loaded at startup", function()
     error("event is " .. vim.inspect(events), 0)
   end
   eq(cord_loaded_at_startup, false)
+end)
+
+-- cord's default is false, and Vesktop is not autostarted: a Neovim opened before Vesktop would never show
+-- presence (elcord retries).
+check("cord.nvim opts.advanced.discord.reconnect.enabled is true", function()
+  eq(vim.tbl_get(plugin_opts("cord.nvim"), "advanced", "discord", "reconnect", "enabled"), true)
 end)
 
 -- Runner -------------------------------------------------------------------------------------------------------
