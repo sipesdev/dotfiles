@@ -304,6 +304,17 @@ test("a failed claim (non-zero exit or vim.system throwing) is not a claim: a la
   end
 end)
 
+test("a failed release keeps the claim: the next 'herdr' runs again and returns true", function()
+  with_system({ pane = PANE, nvim = nil }, 0, function(R, sys)
+    eq(R.route_right_click("pane"), true, "claim return value")
+    sys.code = 1
+    eq(R.route_right_click("herdr"), false, "failed release return value")
+    sys.code = 0
+    eq(R.route_right_click("herdr"), true, "retried release return value")
+    eq(routed(sys), { "pane", "herdr", "herdr" }, "routed targets")
+  end)
+end)
+
 test("claiming twice then releasing twice releases once: the claim is a flag, not a counter", function()
   with_system({ pane = PANE, nvim = nil }, 0, function(R, sys)
     eq(R.route_right_click("pane"), true, "first claim return value")
