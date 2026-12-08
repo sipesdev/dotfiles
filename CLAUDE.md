@@ -286,7 +286,10 @@ headless.
   `herdr agent list` and takes the claude agent in the same herdr tab first, then one in the same cwd. After a
   send, `User ClaudeCodeSendComplete` focuses that pane once per send (the event fires once per file, so a
   pending flag plus `vim.schedule` coalesces them). Two Claude sessions in the same directory both connect
-  to one Neovim at once.
+  to one Neovim at once. Claude Code opens a proposed edit as a Neovim diff only when it asks permission for
+  the edit; `agent` starts it in auto mode, which approves edits in the working directory without asking, so
+  no diff tab appears there. Shift+Tab once switches the session to default mode (ask before edits), and
+  `/config` "Diff tool" must be `auto` for diffs to go to the IDE.
 - **`ide-wait` and the layouts.** The `hdl` / `tdl` AI panes run `ide-wait <dir> 10; <ai>`. The editor
   pane's command is queued into `hdl`'s own shell and only runs after `hdl` returns, so without the wait
   Claude would start before Neovim's server exists and miss the `--ide` auto-connect; the wait is bounded at
@@ -307,13 +310,6 @@ headless.
   `system()` (which do not set `$NVIM`) never touch herdr; a Neovim in another Neovim's `:terminal` (`$NVIM`
   set) never claims. If Neovim dies without `VimLeavePre` its pane keeps the passthrough:
   `herdr pane input --current --right-click herdr` restores it.
-- **Git.** lazygit on `<leader>gg` (LazyVim's default; its graph and Worktrees tab), Neogit on `<leader>gn`
-  (`graph_style = "kitty"`), `<leader>gN` for the all-branches commit graph and `<leader>gw` for the worktree
-  popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua
-  module is still `diffview`) under `<leader>gv`: `o` working tree, `m` branch against the default branch,
-  `h` / `H` file / repo history, `c` close. neo-tree shows git markers and `:Neotree git_status` lists the
-  changed files.
-- **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
 - **Clipboard keys.** `lua/config/keymaps.lua` maps Ctrl+C to copy into the `+` register (the selection in
   Visual mode, the current line in Normal mode) and Ctrl+V to paste it (Normal `"+P`; Visual `"+P`, which
   replaces the selection without overwriting the clipboard; Insert and the command line insert it literally).
@@ -328,6 +324,18 @@ headless.
   (`nvim --clean -l`) with the other suites; `make nvim-check` runs
   `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
   throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
+- **Scroll-bound windows.** `keymaps.lua` also maps the Normal-mode mouse wheel: over a window that does not
+  have focus but has `'scrollbind'` (both sides of a diffview or Claude diff), the wheel focuses it first and
+  then scrolls, so the other side follows. Neovim syncs `'scrollbind'` only from the current window and the
+  wheel scrolls whatever is under the pointer, so without it the two sides drift apart. Elsewhere, and in
+  Visual and Insert mode, the wheel is unchanged. Covered by `check_keymaps.lua`.
+- **Git.** lazygit on `<leader>gg` (LazyVim's default; its graph and Worktrees tab), Neogit on `<leader>gn`
+  (`graph_style = "kitty"`), `<leader>gN` for the all-branches commit graph and `<leader>gw` for the worktree
+  popup. Diff views come from `dlyongemallo/diffview-plus.nvim` (the maintained fork of diffview.nvim; the Lua
+  module is still `diffview`) under `<leader>gv`: `o` working tree, `m` branch against the default branch,
+  `h` / `H` file / repo history, `c` close. neo-tree shows git markers and `:Neotree git_status` lists the
+  changed files.
+- **Discord presence.** `cord.nvim` on `VeryLazy` talks to Vesktop's arRPC socket
   publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
   sit outside every stow package.
 - **Editor.** `EDITOR` / `VISUAL` are `nvim` (login copy in `uwsm/env`, in-session copy in `modules/envs.lua`),
@@ -398,16 +406,18 @@ headless.
 `hdlm` / `hsl`, their tmux twins `tdl` / `tds` / `tdlm` / `tsl`, and the alias `a` = `agent --inline`. Every
 function opens with `emulate -L ksh` so the upstream bash (0-based arrays, word splitting) ports verbatim —
 keep that line if you edit one. One deliberate divergence: `hdl`/`hds` end the editor pane's command with
-`; exec ${SHELL:-zsh}` so quitting the editor drops to a shell instead of tearing the pane down (the tmux
-twins type into a persistent shell already and need no such thing). The editor pane runs `${EDITOR:-nvim} .`
-(`hds` and `tds` run `nvim .` outright), and the AI panes of `hdl` / `tdl` run `ide-wait <dir> 10; <ai>` so
-the agent starts after Neovim's Claude IDE server is up (see Neovim above); only `a` (`agent`) passes
-`--ide`, so `hdl claude` starts a plain `claude` that waits on `ide-wait` but does not auto-connect, and
-`/ide` connects it. herdr (`herdr-bin`) is installed and
-is the daily multiplexer, run inside Kitty; its config (`~/.config/herdr/config.toml`) is not tracked. In a
-bare Kitty shell (`TERM=xterm-kitty`) `ssh` is `kitten ssh`, which copies Kitty's terminfo to the host;
-herdr panes are `xterm-256color` and keep plain ssh. Panes that start optional tools (hunk, opencode) just
-print command-not-found.
+`&& exec ${SHELL:-zsh}` so quitting the editor drops to a shell instead of tearing the pane down (the tmux
+twins type into a persistent shell already and need no such thing). It is `&&`, not `;`: with `;`, Ctrl+Z in
+the editor let zsh carry on to the `exec`, which replaced the shell holding the stopped job, so `fg` had
+nothing to resume (verified 2026-12-07); a suspended job's status (148) skips the `&&` arm, and a clean quit
+still lands in a fresh shell. The editor pane runs `${EDITOR:-nvim} .` (`hds` and `tds` run `nvim .`
+outright), and the AI panes of `hdl` / `tdl` run `ide-wait <dir> 10; <ai>` so the agent starts after Neovim's
+Claude IDE server is up (see Neovim above); only `a` (`agent`) passes `--ide`, so `hdl claude` starts a plain
+`claude` that waits on `ide-wait` but does not auto-connect, and `/ide` connects it. herdr (`herdr-bin`) is
+installed and is the daily multiplexer, run inside Kitty; its config (`~/.config/herdr/config.toml`) is not
+tracked. In a bare Kitty shell (`TERM=xterm-kitty`) `ssh` is `kitten ssh`, which copies Kitty's terminfo to
+the host; herdr panes are `xterm-256color` and keep plain ssh. Panes that start optional tools (hunk,
+opencode) just print command-not-found.
 
 ## Conventions
 - **No emojis in any source file or comment** — hard rule, no exceptions.
