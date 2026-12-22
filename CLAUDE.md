@@ -407,6 +407,12 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   collector reads `~/.claude/.credentials.json` at runtime; the token rides in the `Authorization` header
   only and is never printed, logged, or written into the record. Codex/gemini are ported but unverified —
   neither CLI is installed here, so nothing below their absent-CLI gate has ever run.
+- `herdr` — shadows `/usr/bin/herdr` with a copy (`~/.local/share/herdr-kitty/herdr`) whose panes answer
+  XTVERSION as `kitty(1.0)` instead of `libghostty`, by a same-length byte swap. Claude Code picks image
+  thumbnails by that answer alone (no env var overrides it, `CLAUDE_CODE_IMAGE_THUMBNAILS=1` included) and
+  refuses versions as old as `kitty(0.4)`. Rebuilt whenever the package or the copy changes; if the swap
+  fails it warns and runs stock herdr. A running herdr server keeps its old name until it is restarted or
+  handed off (`herdr server live-handoff --import-exe ~/.local/share/herdr-kitty/herdr`).
 - `web2app`, `web2app-remove`.
 
 ## Shell (`shell/`) — agent workspace layouts

@@ -1,0 +1,50 @@
+#!/bin/bash
+# herdr -- run herdr so that programs in its panes think the terminal is Kitty.
+#
+# Programs can ask the terminal for its name (XTVERSION). herdr has no setting
+# for the answer: it replies "libghostty", which Claude Code does not know, so
+# Claude Code never shows image thumbnails in a pane. This runs a copy of
+# /usr/bin/herdr that replies "kitty(1.0)" instead. The new name has the same
+# length, so it is a plain byte swap. An old version, "kitty(0.4)", is refused.
+#
+# The copy is rebuilt when /usr/bin/herdr changes (a package update) or the copy
+# does (herdr updating itself). If the swap fails, stock herdr runs instead.
+# To go back to stock herdr, delete this script, `make restow`, restart herdr.
+
+set -uo pipefail
+
+src=/usr/bin/herdr
+dir=${XDG_DATA_HOME:-$HOME/.local/share}/herdr-kitty
+bin=$dir/herdr
+
+stamp() { stat -Lc '%n %i %s %y' "$src" "$bin" 2>/dev/null; }
+
+swap_name() {
+  python -c '
+import re, sys
+data = open(sys.argv[1], "rb").read()
+hits = [m.start() + 1 for m in re.finditer(rb"\x00libghostty\x00", data)]
+if len(hits) != 1:
+    sys.exit(f"expected the name once, found it {len(hits)} times")
+at = hits[0]
+with open(sys.argv[2], "wb") as out:
+    out.write(data[:at] + b"kitty(1.0)" + data[at + 10:])
+' "$src" "$1"
+}
+
+rebuild() {
+  local tmp
+  mkdir -p "$dir" && tmp=$(mktemp "$dir/.herdr.XXXXXX") || return 1
+  if swap_name "$tmp" && chmod 755 "$tmp" && "$tmp" --version >/dev/null; then
+    mv -f "$tmp" "$bin" && stamp >"$dir/stamp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+if [[ -x $bin && $(stamp) == "$(cat "$dir/stamp" 2>/dev/null)" ]] || rebuild; then
+  exec "$bin" "$@"
+fi
+echo "herdr: could not build the Kitty-named copy; running stock herdr" >&2
+exec "$src" "$@"
