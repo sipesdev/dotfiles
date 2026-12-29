@@ -302,9 +302,17 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   `lua/user/menu.lua`): only the LSP actions an attached client supports (definition, implementation, type
   definition, references, rename, code actions; `client:supports_method` per item), plus Format Document
   always, since it goes through LazyVim's formatter chain; Send Selection to Claude, Cut and Copy in Visual
-  mode; Paste; Add File to Claude; in neo-tree, nvzone's own tree menu instead. From Visual mode the mapping
-  leaves Visual first so `'<` / `'>` are the current selection and the items act on it (otherwise Cut acted
-  on the previous selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain
+  mode; Paste; Add File to Claude. In neo-tree it shows the tree's own list instead (`TREE_GROUPS`), each
+  item only when the clicked source has its command; nvzone/menu's bundled tree menu is not used, because it
+  calls commands neo-tree lacks (its Delete never worked) and is unmaintained. Tree items run as key input
+  with the tree focused (`as_keypress`), because neo-tree's fuzzy popups open in Normal mode from a scheduled
+  callback, and a right-click on the tree always moves the cursor to the clicked file, which is what the items
+  act on. nvzone/menu acts on button press, so `open_at_mouse` discards the drag and release of a click that was
+  pressed on the menu; otherwise they reach the window behind it (a one-cell nudge undid the click). It goes by
+  where the button was pressed, never by the plugin's `menu.state`, which stays set after `<C-w>o` or a tab
+  change removes the menu. From
+  Visual mode the mapping leaves Visual first so `'<` / `'>` are the current selection and the items act on it
+  (otherwise Cut acted on the previous selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain
   right-click on a pane, so Neovim claims its pane: on `UIEnter` it runs
   `herdr pane input --pane $HERDR_PANE_ID --right-click pane` (helper `route_right_click` in
   `lua/user/herdr.lua`, autocmds in `lua/plugins/menu.lua`, augroup `user_herdr_right_click`) and gives the
@@ -346,7 +354,7 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   turns it on (5 s interval).
 - **Checks.** `make test` runs `tests/agents/test_ide_wait.py` and `tests/nvim/test_{menu,herdr}.lua`
   (`nvim --clean -l`) with the other suites; `make nvim-check` runs
-  `tests/nvim/check_{config,integrations,keymaps,lsp}.lua` headless against the live config, each with a
+  `tests/nvim/check_{config,integrations,keymaps,lsp,tree_menu}.lua` headless against the live config, each with a
   throwaway `CLAUDE_CONFIG_DIR` (`check_integrations` refuses the real one, since claudecode.nvim would
   publish a lock Claude Code sessions then connect to). Both test trees, `tests/nvim/` and `tests/agents/`,
   sit outside every stow package.
