@@ -257,6 +257,13 @@ local function select_text_after_menu(nvim)
   drag(nvim, run_in(nvim, "return vim.fn.win_getid(vim.fn.winnr('#'))"), { 1, 1 }, { 1, 5 })
 end
 
+local function select_text_after_window_command(nvim, keys)
+  open_menu(nvim)
+  vim.rpcrequest(nvim.channel, "nvim_input", "<C-w>l" .. keys)
+  vim.wait(SETTLE_MS)
+  drag(nvim, run_in(nvim, "return vim.api.nvim_get_current_win()"), { 1, 1 }, { 1, 5 })
+end
+
 local checks = {
   {
     name = "Sort by... applies the order picked in its submenu",
@@ -267,6 +274,20 @@ local checks = {
     name = "dragging still selects text once the menu is closed",
     source = "filesystem",
     run = select_text_after_menu,
+  },
+  {
+    name = "dragging still selects text after <C-w>o removes the menu",
+    source = "filesystem",
+    run = function(nvim)
+      select_text_after_window_command(nvim, "<C-w>o")
+    end,
+  },
+  {
+    name = "dragging still selects text in a tab opened over the menu",
+    source = "filesystem",
+    run = function(nvim)
+      select_text_after_window_command(nvim, ":tabedit %<CR>")
+    end,
   },
   {
     name = "the file tree's menu offers every action",

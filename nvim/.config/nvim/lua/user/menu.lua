@@ -218,14 +218,19 @@ local function supported_methods(buf)
 end
 
 -- nvzone/menu acts on button press, so the drag and release of that click would reach the window behind the menu.
-local function discard_drags_while_menu_is_open()
-  local drag, release = vim.keycode("<LeftDrag>"), vim.keycode("<LeftRelease>")
+local function discard_rest_of_menu_click()
+  local press, drag, release = vim.keycode("<LeftMouse>"), vim.keycode("<LeftDrag>"), vim.keycode("<LeftRelease>")
   local listener = vim.api.nvim_create_namespace("user_menu_click")
-  vim.on_key(function(key)
-    if key == release and #require("menu.state").bufids == 0 then
-      vim.on_key(nil, listener)
-    end
-    if key == drag or key == release then
+  local pressed_on_menu = false
+  vim.on_key(function(key, typed)
+    if typed == press then
+      local win = vim.fn.getmousepos().winid
+      pressed_on_menu = vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "NvMenu"
+      if not pressed_on_menu then
+        vim.on_key(nil, listener)
+      end
+    elseif pressed_on_menu and (key == drag or key == release) then
+      pressed_on_menu = key == drag
       return ""
     end
   end, listener)
@@ -254,7 +259,7 @@ function M.open_at_mouse(visual)
     supports = supported_methods(buf),
   }
   require("menu").open(M.items(ctx), { mouse = true })
-  discard_drags_while_menu_is_open()
+  discard_rest_of_menu_click()
 end
 
 return M

@@ -303,8 +303,10 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   calls commands neo-tree lacks (its Delete never worked) and is unmaintained. Tree items run as key input
   with the tree focused (`as_keypress`), because neo-tree's fuzzy popups open in Normal mode from a scheduled
   callback, and a right-click on the tree always moves the cursor to the clicked file, which is what the items
-  act on. nvzone/menu acts on button press, so `open_at_mouse` discards left-button drags and releases while a
-  menu is open; otherwise they reach the window behind it (a one-cell nudge undid the click). From
+  act on. nvzone/menu acts on button press, so `open_at_mouse` discards the drag and release of a click that was
+  pressed on the menu; otherwise they reach the window behind it (a one-cell nudge undid the click). It goes by
+  where the button was pressed, never by the plugin's `menu.state`, which stays set after `<C-w>o` or a tab
+  change removes the menu. From
   Visual mode the mapping leaves Visual first so `'<` / `'>` are the current selection and the items act on it
   (otherwise Cut acted on the previous selection). Ctrl+click jumps to the definition. herdr shows its own menu for a plain
   right-click on a pane, so Neovim claims its pane: on `UIEnter` it runs
