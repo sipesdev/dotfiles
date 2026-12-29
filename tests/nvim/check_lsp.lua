@@ -38,6 +38,10 @@ write("cs/Square.cs", { "class Square : IShape { public double Area() { return 1
 local py_dir = root .. "/py"
 local main_py = write("py/main.py", { "def main() -> None:", '    print("fixture")' })
 
+local venv_dir = root .. "/pyvenv"
+local member_py = write("pyvenv/member/app.py", { "import only_in_venv", "import not_installed" })
+write("pyvenv/member/pyproject.toml", { "[project]", 'name = "member"', 'version = "0.1.0"' })
+
 local ts_dir = root .. "/ts"
 write("ts/package.json", { '{ "name": "fixture", "version": "1.0.0", "private": true }' })
 local main_ts = write("ts/main.ts", { "export const answer: number = 42;" })
@@ -157,6 +161,34 @@ end)
 
 check("pyright attaches to main.py", function()
   wait_client(open(py_dir, main_py), "pyright")
+end)
+
+check("pyright resolves imports from the nearest .venv at or above the project root", function()
+  local created = vim.system({ "python", "-m", "venv", "--without-pip", venv_dir .. "/.venv" }):wait()
+  if created.code ~= 0 then
+    error("python -m venv failed: " .. created.stderr, 0)
+  end
+  local site_packages = vim.fn.glob(venv_dir .. "/.venv/lib/python*/site-packages")
+  vim.fn.writefile({}, site_packages .. "/only_in_venv.py")
+
+  local buf = open(venv_dir, member_py)
+  wait_client(buf, "pyright")
+  local function unresolved()
+    local messages = {}
+    for _, d in ipairs(vim.diagnostic.get(buf)) do
+      if d.source == "Pyright" then
+        messages[#messages + 1] = d.message
+      end
+    end
+    return messages
+  end
+  vim.wait(20000, function()
+    return #unresolved() > 0
+  end, 200)
+  local expected = { 'Import "not_installed" could not be resolved' }
+  if not vim.deep_equal(unresolved(), expected) then
+    error("expected " .. vim.inspect(expected) .. ", got " .. vim.inspect(unresolved()), 0)
+  end
 end)
 
 -- TypeScript ---------------------------------------------------------------------------------------------

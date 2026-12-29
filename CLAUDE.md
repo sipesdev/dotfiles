@@ -254,7 +254,10 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   `enabled = false` and drops `fantomas` from Mason's list. pyright has no `textDocument/implementation` (Go
   to Implementation in Python finds nothing, and the menu hides it); basedpyright has had it since 1.34
   (`vim.g.lazyvim_python_lsp = "basedpyright"`, with `typeCheckingMode = "standard"` to keep pyright's
-  diagnostics), and pyright was kept by choice on 2026-12-07. TypeScript is `vtsls` through Mason, so
+  diagnostics), and pyright was kept by choice on 2026-12-07. pyright does not look for a virtualenv itself
+  and would report every third-party import as unresolved, so `lang.lua` points it at the nearest `.venv` at
+  or above the project root when it starts; a manual pick with `<leader>cv` (venv-selector, remembered per
+  project) wins, and a `.venv` created later needs `:lsp restart`. TypeScript is `vtsls` through Mason, so
   pacman's `typescript-language-server` is no longer used by anything here. `lang.lua` also adds the `qmljs`
   parser for the Quickshell QML. LazyVim installs missing parsers asynchronously at startup and quitting a
   short session kills the in-flight compiles (c_sharp, fsharp and gitcommit are the slowest), so a fresh
