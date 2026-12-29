@@ -38,6 +38,30 @@ write("cs/Square.cs", { "class Square : IShape { public double Area() { return 1
 local py_dir = root .. "/py"
 local main_py = write("py/main.py", { "def main() -> None:", '    print("fixture")' })
 
+local function python_project(rel, imports)
+  write(rel .. "/pyproject.toml", { "[project]", 'name = "fixture"', 'version = "0.1.0"' })
+  local lines = vim.tbl_map(function(module)
+    return "import " .. module
+  end, imports)
+  return write(rel .. "/app.py", lines)
+end
+
+local venv_dir = root .. "/pyvenv"
+local member_py = python_project("pyvenv/member", { "only_in_venv", "not_installed" })
+
+local linked_dir = root .. "/linked"
+local linked_py = python_project("linked/member", { "only_in_linked_venv", "not_installed" })
+
+local late_dir = root .. "/late"
+local late_py = python_project("late/member", { "only_in_outer_venv", "only_in_nearer_venv", "not_installed" })
+
+local picked_dir = root .. "/picked"
+local picked_py = python_project("picked", { "only_in_project_venv", "only_in_picked_venv", "not_installed" })
+local same_pick_dir = root .. "/same-pick"
+local same_pick_py =
+  python_project("same-pick", { "only_in_other_project_venv", "only_in_picked_venv", "not_installed" })
+local venv_picks = root .. "/venv-picks.json"
+
 local ts_dir = root .. "/ts"
 write("ts/package.json", { '{ "name": "fixture", "version": "1.0.0", "private": true }' })
 local main_ts = write("ts/main.ts", { "export const answer: number = 42;" })
@@ -94,6 +118,37 @@ local function wait_client(buf, name)
   return client
 end
 
+local function make_venv(rel, module)
+  local venv = root .. "/" .. rel
+  local created = vim.system({ "python", "-m", "venv", "--without-pip", venv }):wait()
+  if created.code ~= 0 then
+    error("python -m venv failed: " .. created.stderr, 0)
+  end
+  vim.fn.writefile({}, vim.fn.glob(venv .. "/lib/python*/site-packages") .. "/" .. module .. ".py")
+  return venv
+end
+
+local function expect_unresolved_imports(buf, modules)
+  local function pyright_messages()
+    local messages = {}
+    for _, d in ipairs(vim.diagnostic.get(buf)) do
+      if d.source == "Pyright" then
+        messages[#messages + 1] = d.message
+      end
+    end
+    return messages
+  end
+  vim.wait(20000, function()
+    return #pyright_messages() > 0
+  end, 200)
+  local expected = vim.tbl_map(function(module)
+    return ('Import "%s" could not be resolved'):format(module)
+  end, modules)
+  if not vim.deep_equal(pyright_messages(), expected) then
+    error("expected " .. vim.inspect(expected) .. ", got " .. vim.inspect(pyright_messages()), 0)
+  end
+end
+
 local function locations(result)
   if result == nil then
     return {}
@@ -110,6 +165,10 @@ check("lazy.nvim is loaded (the LazyVim config ran)", function()
   if not pcall(require, "lazy") then
     error("require('lazy') failed: no LazyVim config on this runtimepath", 0)
   end
+end)
+
+check("venv-selector remembers its picks in the fixture dir, not in ~/.cache", function()
+  require("venv-selector.config").user_settings.cache.file = venv_picks
 end)
 
 -- C# -----------------------------------------------------------------------------------------------------
@@ -157,6 +216,60 @@ end)
 
 check("pyright attaches to main.py", function()
   wait_client(open(py_dir, main_py), "pyright")
+end)
+
+check("pyright resolves imports from the nearest .venv at or above the project root", function()
+  make_venv("pyvenv/.venv", "only_in_venv")
+  local buf = open(venv_dir, member_py)
+  wait_client(buf, "pyright")
+  expect_unresolved_imports(buf, { "not_installed" })
+end)
+
+check("pyright uses a symlinked .venv and passes over a nearer one with no interpreter", function()
+  local venv = make_venv("linked/env", "only_in_linked_venv")
+  assert(vim.uv.fs_symlink(venv, linked_dir .. "/.venv"))
+  vim.fn.mkdir(linked_dir .. "/member/.venv", "p")
+  local buf = open(linked_dir, linked_py)
+  wait_client(buf, "pyright")
+  expect_unresolved_imports(buf, { "not_installed" })
+end)
+
+check("pyright uses a nearer .venv created later after :lsp restart", function()
+  make_venv("late/.venv", "only_in_outer_venv")
+  local buf = open(late_dir, late_py)
+  local before = wait_client(buf, "pyright")
+  expect_unresolved_imports(buf, { "only_in_nearer_venv", "not_installed" })
+
+  make_venv("late/member/.venv", "only_in_nearer_venv")
+  vim.cmd.lsp("restart")
+  local stopped = vim.wait(TIMEOUT_MS, function()
+    return vim.lsp.get_client_by_id(before.id) == nil
+  end, 200)
+  if not stopped then
+    error(":lsp restart did not stop the running pyright client", 0)
+  end
+  wait_client(buf, "pyright")
+  expect_unresolved_imports(buf, { "only_in_outer_venv", "not_installed" })
+end)
+
+check("pyright keeps venv-selector picks remembered from an earlier session over each project's .venv", function()
+  make_venv("picked/.venv", "only_in_project_venv")
+  make_venv("same-pick/.venv", "only_in_other_project_venv")
+  local chosen = make_venv("chosen", "only_in_picked_venv")
+  local pick = { value = chosen .. "/bin/python", type = "venv" }
+  local picks = {
+    [assert(vim.uv.fs_realpath(picked_dir))] = pick,
+    [assert(vim.uv.fs_realpath(same_pick_dir))] = pick,
+  }
+  vim.fn.writefile({ vim.json.encode(picks) }, venv_picks)
+
+  local buf = open(picked_dir, picked_py)
+  wait_client(buf, "pyright")
+  expect_unresolved_imports(buf, { "only_in_project_venv", "not_installed" })
+
+  local other_buf = open(same_pick_dir, same_pick_py)
+  wait_client(other_buf, "pyright")
+  expect_unresolved_imports(other_buf, { "only_in_other_project_venv", "not_installed" })
 end)
 
 -- TypeScript ---------------------------------------------------------------------------------------------
