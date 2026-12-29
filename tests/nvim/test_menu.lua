@@ -184,12 +184,22 @@ end
 local function run_item(item)
   item.cmd()
   vim.wait(20)
+  vim.api.nvim_feedkeys("", "x", false)
 end
 
 test("neo-tree: Delete runs neo-tree's delete command on the clicked tree's state", function()
   local tree = fake_tree({ "delete" })
   run_item(by_name(M.items({ tree = tree })).Delete)
   eq(tree.ran, { { command = "delete", own_state = true, config = {} } }, "commands run")
+end)
+
+test("neo-tree: an item runs as key input, not inside a scheduled callback", function()
+  local tree = fake_tree({ "fuzzy_finder" })
+  by_name(M.items({ tree = tree }))["Fuzzy Finder"].cmd()
+  vim.wait(20)
+  eq(#tree.ran, 0, "commands run before the typeahead is read")
+  vim.api.nvim_feedkeys("", "x", false)
+  eq(#tree.ran, 1, "commands run once it is read")
 end)
 
 test("neo-tree: Rename and Rename Basename run different commands", function()

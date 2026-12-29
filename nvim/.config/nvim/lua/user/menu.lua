@@ -17,7 +17,10 @@ local GATED_METHODS = {
   "textDocument/codeAction",
 }
 
--- { label, neo-tree command or a nested list }. nvzone/menu's own tree menu calls commands neo-tree lacks.
+---@alias user.TreeAction { [1]: string, [2]: string|user.TreeAction[], hl?: string } label, neo-tree command or submenu
+
+-- nvzone/menu's own tree menu calls commands neo-tree lacks.
+---@type user.TreeAction[][]
 local TREE_GROUPS = {
   {
     { "Open", "open" },
@@ -68,6 +71,14 @@ local function shortest_keys(state)
   return keys
 end
 
+-- neo-tree's fuzzy popups only start in Insert mode when a key opens them, not a scheduled callback.
+local function as_keypress(run)
+  return vim.schedule_wrap(function()
+    vim.keymap.set("n", "<Plug>(tree-menu-action)", run)
+    vim.api.nvim_feedkeys(vim.keycode("<Plug>(tree-menu-action)"), "m", false)
+  end)
+end
+
 local function tree_actions(state, keys, entries)
   local items = {}
   for _, entry in ipairs(entries) do
@@ -79,7 +90,7 @@ local function tree_actions(state, keys, entries)
         state.config = {}
         state.commands[command](state)
       end
-      table.insert(items, { name = label, rtxt = keys[command], hl = entry.hl, cmd = vim.schedule_wrap(run) })
+      table.insert(items, { name = label, rtxt = keys[command], hl = entry.hl, cmd = as_keypress(run) })
     end
   end
   return items
@@ -92,7 +103,7 @@ local function path_action(state, name, run, hl)
       run(node.path)
     end
   end
-  return { name = name, hl = hl, cmd = vim.schedule_wrap(run_on_path) }
+  return { name = name, hl = hl, cmd = as_keypress(run_on_path) }
 end
 
 local function copy_as(modifiers)
@@ -206,20 +217,23 @@ local function supported_methods(buf)
 end
 
 -- Opens the menu at the mouse. Normal mode first moves the cursor to the click; visual mode leaves Visual
--- mode instead, which sets '< and '> to the selection so Send/Cut/Copy (and their gv) see it.
+-- mode instead, which sets '< and '> to the selection so Send/Cut/Copy (and their gv) see it. A click on a tree
+-- always moves the cursor: the tree's items act on the file under it.
 function M.open_at_mouse(visual)
   require("menu.utils").delete_old_menus()
 
+  local win = vim.fn.getmousepos().winid
+  local buf = vim.api.nvim_win_get_buf(win)
+  local on_tree = vim.bo[buf].filetype == "neo-tree"
   if visual then
     vim.cmd.normal({ vim.keycode("<Esc>"), bang = true })
-  else
+  end
+  if on_tree or not visual then
     vim.cmd([[exec "normal! \<RightMouse>"]])
   end
 
-  local win = vim.fn.getmousepos().winid
-  local buf = vim.api.nvim_win_get_buf(win)
   local ctx = {
-    tree = vim.bo[buf].filetype == "neo-tree" and require("neo-tree.sources.manager").get_state_for_window(win) or nil,
+    tree = on_tree and require("neo-tree.sources.manager").get_state_for_window(win) or nil,
     has_lsp = #vim.lsp.get_clients({ bufnr = buf }) > 0,
     visual = visual,
     supports = supported_methods(buf),
