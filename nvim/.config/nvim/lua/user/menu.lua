@@ -72,8 +72,9 @@ local function shortest_keys(state)
 end
 
 -- neo-tree's fuzzy popups only start in Insert mode when a key opens them, not a scheduled callback.
-local function as_keypress(run)
+local function as_keypress(state, run)
   return vim.schedule_wrap(function()
+    vim.api.nvim_set_current_win(state.winid)
     vim.keymap.set("n", "<Plug>(tree-menu-action)", run)
     vim.api.nvim_feedkeys(vim.keycode("<Plug>(tree-menu-action)"), "m", false)
   end)
@@ -90,7 +91,7 @@ local function tree_actions(state, keys, entries)
         state.config = {}
         state.commands[command](state)
       end
-      table.insert(items, { name = label, rtxt = keys[command], hl = entry.hl, cmd = as_keypress(run) })
+      table.insert(items, { name = label, rtxt = keys[command], hl = entry.hl, cmd = as_keypress(state, run) })
     end
   end
   return items
@@ -103,7 +104,7 @@ local function path_action(state, name, run, hl)
       run(node.path)
     end
   end
-  return { name = name, hl = hl, cmd = as_keypress(run_on_path) }
+  return { name = name, hl = hl, cmd = as_keypress(state, run_on_path) }
 end
 
 local function copy_as(modifiers)
@@ -216,6 +217,20 @@ local function supported_methods(buf)
   return supports
 end
 
+-- nvzone/menu acts on button press, so the drag and release of that click would reach the window behind the menu.
+local function discard_drags_while_menu_is_open()
+  local drag, release = vim.keycode("<LeftDrag>"), vim.keycode("<LeftRelease>")
+  local listener = vim.api.nvim_create_namespace("user_menu_click")
+  vim.on_key(function(key)
+    if key == release and #require("menu.state").bufids == 0 then
+      vim.on_key(nil, listener)
+    end
+    if key == drag or key == release then
+      return ""
+    end
+  end, listener)
+end
+
 -- Opens the menu at the mouse. Normal mode first moves the cursor to the click; visual mode leaves Visual
 -- mode instead, which sets '< and '> to the selection so Send/Cut/Copy (and their gv) see it. A click on a tree
 -- always moves the cursor: the tree's items act on the file under it.
@@ -239,6 +254,7 @@ function M.open_at_mouse(visual)
     supports = supported_methods(buf),
   }
   require("menu").open(M.items(ctx), { mouse = true })
+  discard_drags_while_menu_is_open()
 end
 
 return M

@@ -169,7 +169,7 @@ test("lsp buffer, visual mode: the LSP group and its separator come before the s
 end)
 
 local function fake_tree(commands, mappings)
-  local state = { name = "filesystem", commands = {}, resolved_mappings = {}, ran = {} }
+  local state = { winid = vim.api.nvim_get_current_win(), commands = {}, resolved_mappings = {}, ran = {} }
   for _, command in ipairs(commands) do
     state.commands[command] = function(received)
       table.insert(state.ran, { command = command, own_state = received == state, config = received.config })

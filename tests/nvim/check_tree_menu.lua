@@ -1,6 +1,7 @@
 local STARTUP_TIMEOUT_MS = 10000
 local STEP_TIMEOUT_MS = 3000
 local SETTLE_MS = 200
+local BUTTON_HOLD_MS = 80
 
 local FILE_TREE_MENU = {
   "Open",
@@ -56,13 +57,20 @@ local function start_nvim()
   end
   vim.fn.system({ "git", "-C", dir, "init", "-q" })
   local channel = vim.fn.jobstart(
-    { vim.v.progpath, "--embed", "--headless", "--cmd", "set lines=60 columns=170" },
+    { vim.v.progpath, "--embed", "--headless", "--cmd", "set lines=60 columns=170 shell=/bin/sh" },
     { rpc = true, cwd = dir, env = { XDG_STATE_HOME = vim.fn.tempname() } }
   )
   return { channel = channel, dir = dir }
 end
 
+local function is_blocked(nvim)
+  return vim.rpcrequest(nvim.channel, "nvim_get_mode").blocking
+end
+
 local function run_in(nvim, code, ...)
+  if is_blocked(nvim) then
+    error("Neovim is stuck waiting for input", 0)
+  end
   local result = vim.rpcrequest(nvim.channel, "nvim_exec_lua", code, { ... })
   return result ~= vim.NIL and result or nil
 end
@@ -70,7 +78,7 @@ end
 local function wait_in(nvim, timeout_ms, what, code, ...)
   local args, result = { ... }, nil
   vim.wait(timeout_ms, function()
-    result = run_in(nvim, code, unpack(args))
+    result = not is_blocked(nvim) and run_in(nvim, code, unpack(args))
     return result ~= nil and result ~= false
   end, 20)
   return result or error(string.format("no %s within %d ms", what, timeout_ms), 0)
@@ -143,12 +151,11 @@ local function drag(nvim, win, from, to)
   mouse(nvim, "left", "release", stop)
 end
 
-local function open_menu(nvim)
-  mouse(nvim, "right", "press", point_at(nvim, nvim.tree.win, nvim.tree.row, 8))
+local function menu_with(nvim, item)
   return wait_in(
     nvim,
     STEP_TIMEOUT_MS,
-    "menu",
+    "menu with " .. item,
     [[
       for _, win in ipairs(vim.api.nvim_list_wins()) do
         local buf = vim.api.nvim_win_get_buf(win)
@@ -156,25 +163,61 @@ local function open_menu(nvim)
           local names = vim.tbl_map(function(item)
             return item.name
           end, require("menu.state").bufs[buf].items)
-          return { win = win, names = names }
+          if vim.tbl_contains(names, ...) then
+            return { win = win, names = names }
+          end
         end
       end
-    ]]
+    ]],
+    item
   )
 end
 
-local function click_item(nvim, name)
-  local menu = open_menu(nvim)
-  local at = point_at(nvim, menu.win, vim.fn.index(menu.names, name) + 1, 4)
+local function open_menu(nvim)
+  mouse(nvim, "right", "press", point_at(nvim, nvim.tree.win, nvim.tree.row, 8))
+  return menu_with(nvim, "Refresh")
+end
+
+local function click_menu(nvim, menu, item)
+  local at = point_at(nvim, menu.win, vim.fn.index(menu.names, item) + 1, 4)
+  local nudged = { row = at.row, col = at.col + 1 }
   mouse(nvim, "left", "press", at)
-  mouse(nvim, "left", "release", at)
+  vim.wait(BUTTON_HOLD_MS)
+  mouse(nvim, "left", "drag", nudged)
+  mouse(nvim, "left", "release", nudged)
+end
+
+local function click_item(nvim, name)
+  click_menu(nvim, open_menu(nvim), name)
+end
+
+local function click_popup_item(nvim, name)
+  click_item(nvim, name)
   wait_in(nvim, STEP_TIMEOUT_MS, name .. " popup", "return vim.bo.filetype == 'neo-tree-popup'")
   vim.wait(SETTLE_MS)
 end
 
+local function open_terminal_behind_menu(nvim)
+  run_in(nvim, "Snacks.terminal.open(nil, { win = { height = 0.85 } })")
+  wait_in(nvim, STEP_TIMEOUT_MS, "Terminal mode", "return vim.fn.mode() == 't'")
+  run_in(nvim, "vim.api.nvim_set_current_win(...)", nvim.tree.win)
+  wait_in(nvim, STEP_TIMEOUT_MS, "Normal mode", "return vim.fn.mode() == 'n'")
+end
+
+local function type_into_terminal(nvim)
+  click_item(nvim, "Open in Terminal")
+  wait_in(nvim, STEP_TIMEOUT_MS, "terminal", "return vim.bo.buftype == 'terminal'")
+  vim.wait(SETTLE_MS)
+  vim.rpcrequest(nvim.channel, "nvim_input", "touch typed<CR>")
+  vim.wait(STEP_TIMEOUT_MS, function()
+    return vim.uv.fs_stat(nvim.dir .. "/typed") ~= nil
+  end, 20)
+  eq(vim.tbl_contains(files_in(nvim.dir), "typed"), true)
+end
+
 local function delete_doomed(nvim)
   local before = files_in(nvim.dir)
-  click_item(nvim, "Delete")
+  click_popup_item(nvim, "Delete")
   vim.rpcrequest(nvim.channel, "nvim_input", "y<CR>")
   vim.wait(STEP_TIMEOUT_MS, function()
     return #files_in(nvim.dir) < #before
@@ -187,13 +230,44 @@ local function delete_doomed(nvim)
 end
 
 local function type_into(nvim, name)
-  click_item(nvim, name)
+  click_popup_item(nvim, name)
   vim.rpcrequest(nvim.channel, "nvim_input", "abc")
   vim.wait(SETTLE_MS)
   eq(vim.trim(run_in(nvim, "return vim.api.nvim_get_current_line()")), "abc")
 end
 
+local function sort_by_size(nvim)
+  click_item(nvim, "Sort by...")
+  click_menu(nvim, menu_with(nvim, "Size"), "Size")
+  wait_in(
+    nvim,
+    STEP_TIMEOUT_MS,
+    "tree sorted by size",
+    [[
+      local state = require("neo-tree.sources.manager").get_state_for_window(...)
+      return state.sort and state.sort.label == "Size"
+    ]],
+    nvim.tree.win
+  )
+end
+
+local function select_text_after_menu(nvim)
+  click_item(nvim, "Refresh")
+  vim.wait(SETTLE_MS)
+  drag(nvim, run_in(nvim, "return vim.fn.win_getid(vim.fn.winnr('#'))"), { 1, 1 }, { 1, 5 })
+end
+
 local checks = {
+  {
+    name = "Sort by... applies the order picked in its submenu",
+    source = "filesystem",
+    run = sort_by_size,
+  },
+  {
+    name = "dragging still selects text once the menu is closed",
+    source = "filesystem",
+    run = select_text_after_menu,
+  },
   {
     name = "the file tree's menu offers every action",
     source = "filesystem",
@@ -216,6 +290,35 @@ local checks = {
     run = function(nvim)
       drag(nvim, nvim.tree.win, { nvim.tree.row + 1, 8 }, { nvim.tree.row + 3, 8 })
       delete_doomed(nvim)
+    end,
+  },
+  {
+    name = "Delete removes the clicked file with a terminal behind the menu",
+    source = "filesystem",
+    run = function(nvim)
+      open_terminal_behind_menu(nvim)
+      delete_doomed(nvim)
+    end,
+  },
+  {
+    name = "Fuzzy Finder opens ready to type with a terminal behind the menu",
+    source = "filesystem",
+    run = function(nvim)
+      open_terminal_behind_menu(nvim)
+      type_into(nvim, "Fuzzy Finder")
+    end,
+  },
+  {
+    name = "Open in Terminal opens ready to type",
+    source = "filesystem",
+    run = type_into_terminal,
+  },
+  {
+    name = "Open in Terminal opens ready to type with a terminal behind the menu",
+    source = "filesystem",
+    run = function(nvim)
+      open_terminal_behind_menu(nvim)
+      type_into_terminal(nvim)
     end,
   },
 }
