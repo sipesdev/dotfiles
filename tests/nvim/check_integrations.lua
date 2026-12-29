@@ -26,6 +26,8 @@ local LOCK_TIMEOUT_MS = 5000
 -- deferred call).
 local HERDR_WAIT_MS = 200
 
+local NEO_TREE_TIMEOUT_MS = 5000
+
 local RIGHT_CLICK_GROUP = "user_herdr_right_click"
 
 vim.env.HERDR_PANE_ID = nil
@@ -161,6 +163,99 @@ local cord_loaded_at_startup ---@type boolean?
 check_mapped("<RightMouse>", "n")
 check_mapped("<RightMouse>", "x")
 check_mapped("<C-LeftMouse>", "n")
+
+local function tree_menu(source, dir)
+  require("neo-tree.command").execute({ action = "focus", source = source, dir = dir })
+  local doomed, state, row = dir .. "/doomed.txt", nil, nil
+  vim.wait(NEO_TREE_TIMEOUT_MS, function()
+    state = require("neo-tree.sources.manager").get_state_for_window()
+    for line = 1, state and state.tree and vim.api.nvim_buf_line_count(0) or 0 do
+      local node = state.tree:get_node(line)
+      if node and node.path == doomed then
+        row = line
+      end
+    end
+    return row ~= nil
+  end, 20)
+  if not row then
+    error(string.format("no %s in the %s tree within %d ms", doomed, source, NEO_TREE_TIMEOUT_MS), 0)
+  end
+  vim.api.nvim_win_set_cursor(0, { row, 0 })
+  local items = {}
+  for _, item in ipairs(require("user.menu").items({ tree = state })) do
+    if item.name ~= "separator" then
+      items[item.name] = item
+      items[#items + 1] = item.name
+    end
+  end
+  return items
+end
+
+local function doomed_dir()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  for _, name in ipairs({ "doomed.txt", "kept.txt" }) do
+    vim.fn.writefile({ name }, dir .. "/" .. name)
+  end
+  vim.fn.system({ "git", "-C", dir, "init", "-q" })
+  return dir
+end
+
+check("the file tree's right-click menu offers every action", function()
+  local items = tree_menu("filesystem", doomed_dir())
+  local expected = {
+    "Open",
+    "Open in Vertical Split",
+    "Open in Horizontal Split",
+    "Open in New Tab",
+    "New File",
+    "New Folder",
+    "Delete",
+    "File Details",
+    "Rename",
+    "Rename Basename",
+    "Copy",
+    "Cut",
+    "Paste",
+    "Toggle Hidden",
+    "Refresh",
+    "Sort by...",
+    "Fuzzy Finder",
+    "Fuzzy Finder Directory",
+    "Fuzzy Sorter",
+    "Copy Absolute Path",
+    "Copy Relative Path",
+    "Open in Terminal",
+  }
+  local actual = vim.list_slice(items)
+  if not vim.deep_equal(actual, expected) then
+    error("got " .. vim.inspect(actual), 0)
+  end
+  eq(#items["Sort by..."].items, 7)
+end)
+
+for _, source in ipairs({ "filesystem", "git_status" }) do
+  check(string.format("Delete in the %s tree's right-click menu deletes the file under the cursor", source), function()
+    local inputs = require("neo-tree.ui.inputs")
+    local real, asked, dir = inputs.confirm, nil, doomed_dir()
+    inputs.confirm = function(message, callback)
+      asked = message
+      callback(true)
+    end
+    local ok, err = pcall(function()
+      tree_menu(source, dir).Delete.cmd()
+      vim.wait(NEO_TREE_TIMEOUT_MS, function()
+        return vim.uv.fs_stat(dir .. "/doomed.txt") == nil
+      end, 20)
+    end)
+    inputs.confirm = real
+    if not ok then
+      error(err, 0)
+    end
+    eq(asked, "Are you sure you want to delete 'doomed.txt'?")
+    eq(table.concat(vim.fn.readdir(dir), " "), ".git kept.txt")
+  end)
+end
 
 -- herdr draws its own right-click menu over a pane unless the pane claims its right-clicks: Neovim claims them
 -- while it runs and gives them back to herdr while suspended and on exit. sync: the call must happen before the

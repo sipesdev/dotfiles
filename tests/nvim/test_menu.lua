@@ -100,10 +100,10 @@ for _, gated in ipairs(GATED) do
 end
 
 local CTXS = {
-  { ft = "lua", has_lsp = true, visual = false, supports = FULL },
-  { ft = "lua", has_lsp = false, visual = false },
-  { ft = "lua", has_lsp = false, visual = true },
-  { ft = "lua", has_lsp = true, visual = true, supports = FULL },
+  { has_lsp = true, visual = false, supports = FULL },
+  { has_lsp = false, visual = false },
+  { has_lsp = false, visual = true },
+  { has_lsp = true, visual = true, supports = FULL },
 }
 
 local function names(items)
@@ -122,7 +122,7 @@ local function by_name(items)
 end
 
 test("lsp buffer supporting every method, normal mode: LSP actions, separator, Paste, separator, Add File", function()
-  eq(names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = FULL })), {
+  eq(names(M.items({ has_lsp = true, visual = false, supports = FULL })), {
     "Go to Definition",
     "Go to Implementation",
     "Go to Type Definition",
@@ -138,23 +138,19 @@ test("lsp buffer supporting every method, normal mode: LSP actions, separator, P
 end)
 
 test("no lsp, normal mode: only Paste, separator, Add File to Claude", function()
-  eq(
-    names(M.items({ ft = "lua", has_lsp = false, visual = false })),
-    { "Paste", "separator", "Add File to Claude" },
-    "item names"
-  )
+  eq(names(M.items({ has_lsp = false, visual = false })), { "Paste", "separator", "Add File to Claude" }, "item names")
 end)
 
 test("no lsp, visual mode: Send Selection to Claude, Cut, Copy come before Paste", function()
   eq(
-    names(M.items({ ft = "lua", has_lsp = false, visual = true })),
+    names(M.items({ has_lsp = false, visual = true })),
     { "Send Selection to Claude", "Cut", "Copy", "Paste", "separator", "Add File to Claude" },
     "item names"
   )
 end)
 
 test("lsp buffer, visual mode: the LSP group and its separator come before the selection items", function()
-  eq(names(M.items({ ft = "lua", has_lsp = true, visual = true, supports = FULL })), {
+  eq(names(M.items({ has_lsp = true, visual = true, supports = FULL })), {
     "Go to Definition",
     "Go to Implementation",
     "Go to Type Definition",
@@ -172,9 +168,56 @@ test("lsp buffer, visual mode: the LSP group and its separator come before the s
   }, "item names")
 end)
 
-test('neo-tree filetype returns the built-in "neo-tree" menu whatever has_lsp and visual are', function()
-  eq(M.items({ ft = "neo-tree", has_lsp = false, visual = false }), "neo-tree", "has_lsp=false visual=false")
-  eq(M.items({ ft = "neo-tree", has_lsp = true, visual = true }), "neo-tree", "has_lsp=true visual=true")
+local function fake_tree(commands, mappings)
+  local state = { name = "filesystem", commands = {}, resolved_mappings = {}, ran = {} }
+  for _, command in ipairs(commands) do
+    state.commands[command] = function(received)
+      table.insert(state.ran, { command = command, own_state = received == state, config = received.config })
+    end
+  end
+  for key, text in pairs(mappings or {}) do
+    state.resolved_mappings[key] = { text = text }
+  end
+  return state
+end
+
+local function run_item(item)
+  item.cmd()
+  vim.wait(20)
+end
+
+test("neo-tree: Delete runs neo-tree's delete command on the clicked tree's state", function()
+  local tree = fake_tree({ "delete" })
+  run_item(by_name(M.items({ tree = tree })).Delete)
+  eq(tree.ran, { { command = "delete", own_state = true, config = {} } }, "commands run")
+end)
+
+test("neo-tree: Rename and Rename Basename run different commands", function()
+  local tree = fake_tree({ "rename", "rename_basename" })
+  local items = by_name(M.items({ tree = tree }))
+  run_item(items["Rename"])
+  run_item(items["Rename Basename"])
+  eq({ tree.ran[1].command, tree.ran[2].command }, { "rename", "rename_basename" }, "commands run")
+end)
+
+test("neo-tree: an item shows only when the clicked source has its command", function()
+  local with = by_name(M.items({ tree = fake_tree({ "refresh", "toggle_hidden", "fuzzy_finder" }) }))
+  local without = by_name(M.items({ tree = fake_tree({ "refresh" }) }))
+  eq({ with["Toggle Hidden"] ~= nil, with["Fuzzy Finder"] ~= nil }, { true, true }, "source with the commands")
+  eq({ without["Toggle Hidden"], without["Fuzzy Finder"] }, {}, "source without the commands")
+  assert(without.Refresh, "Refresh missing from the source that has it")
+end)
+
+test("neo-tree: rtxt is the shortest key the clicked source maps to the command", function()
+  local tree = fake_tree({ "open", "delete" }, { ["<cr>"] = "open", l = "open", d = "buffer_delete" })
+  local items = by_name(M.items({ tree = tree }))
+  eq(items.Open.rtxt, "l", "Open rtxt")
+  eq(items.Delete.rtxt, nil, "Delete rtxt where d deletes the buffer instead")
+end)
+
+test("neo-tree: the menu is the tree's own, with none of the editing items", function()
+  local items = by_name(M.items({ tree = fake_tree({ "open" }), has_lsp = true, visual = true, supports = FULL }))
+  eq({ items["Paste"], items["Go to Definition"], items["Add File to Claude"] }, {}, "editing items")
 end)
 
 test("every non-separator item has a function cmd", function()
@@ -190,7 +233,7 @@ test("every non-separator item has a function cmd", function()
 end)
 
 test("rtxt shows the keymap of each LSP and Claude item", function()
-  local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = true, supports = FULL }))
+  local items = by_name(M.items({ has_lsp = true, visual = true, supports = FULL }))
   local expected = {
     { "Go to Definition", "gd" },
     { "Go to Implementation", "gI" },
@@ -217,7 +260,7 @@ test("loading user.menu and building every menu requires none of snacks, menu, c
   for _, ctx in ipairs(CTXS) do
     M.items(ctx)
   end
-  M.items({ ft = "neo-tree", has_lsp = true, visual = true })
+  M.items({ tree = fake_tree({ "delete" }) })
   eq(loaded_plugins(), {}, "plugins loaded by items()")
   eq(package.loaded.snacks, nil, "package.loaded.snacks")
   eq(package.loaded.menu, nil, "package.loaded.menu")
@@ -243,7 +286,7 @@ test("LSP items call the Snacks pickers, vim.lsp.buf.rename and LazyVim.format",
   vim.lsp.buf.rename = record("vim.lsp.buf.rename")
 
   local ok, err = pcall(function()
-    local items = by_name(M.items({ ft = "lua", has_lsp = true, visual = false, supports = FULL }))
+    local items = by_name(M.items({ has_lsp = true, visual = false, supports = FULL }))
     for _, case in ipairs({
       { "Go to Definition", "Snacks.picker.lsp_definitions" },
       { "Go to Implementation", "Snacks.picker.lsp_implementations" },
@@ -276,7 +319,7 @@ local NON_LSP = { "Paste", "separator", "Add File to Claude" }
 test("a client without textDocument/implementation (pyright) drops Go to Implementation, rest in order", function()
   local supports = vim.deepcopy(FULL)
   supports["textDocument/implementation"] = nil
-  eq(names(M.items({ ft = "python", has_lsp = true, visual = false, supports = supports })), {
+  eq(names(M.items({ has_lsp = true, visual = false, supports = supports })), {
     "Go to Definition",
     "Go to Type Definition",
     "Find References",
@@ -293,7 +336,7 @@ end)
 test("each gated LSP item shows exactly when its own method is supported", function()
   local bad = {}
   for _, gated in ipairs(GATED) do
-    local got = names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = { [gated[2]] = true } }))
+    local got = names(M.items({ has_lsp = true, visual = false, supports = { [gated[2]] = true } }))
     local want = vim.list_extend({ gated[1], "Format Document", "separator" }, NON_LSP)
     if not vim.deep_equal(got, want) then
       table.insert(bad, ("only %s: expected %s, got %s"):format(gated[2], vim.inspect(want), vim.inspect(got)))
@@ -304,7 +347,7 @@ end)
 
 test("has_lsp with an empty supports set shows only Format Document from the LSP block", function()
   eq(
-    names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = {} })),
+    names(M.items({ has_lsp = true, visual = false, supports = {} })),
     vim.list_extend({ "Format Document", "separator" }, NON_LSP),
     "item names"
   )
@@ -312,16 +355,16 @@ end)
 
 test("has_lsp with supports nil behaves like an empty supports set", function()
   eq(
-    names(M.items({ ft = "lua", has_lsp = true, visual = false, supports = nil })),
+    names(M.items({ has_lsp = true, visual = false, supports = nil })),
     vim.list_extend({ "Format Document", "separator" }, NON_LSP),
     "item names"
   )
 end)
 
 test("has_lsp false shows no LSP items even with every method in supports", function()
-  eq(names(M.items({ ft = "lua", has_lsp = false, visual = false, supports = FULL })), NON_LSP, "normal mode")
+  eq(names(M.items({ has_lsp = false, visual = false, supports = FULL })), NON_LSP, "normal mode")
   eq(
-    names(M.items({ ft = "lua", has_lsp = false, visual = true, supports = FULL })),
+    names(M.items({ has_lsp = false, visual = true, supports = FULL })),
     { "Send Selection to Claude", "Cut", "Copy", "Paste", "separator", "Add File to Claude" },
     "visual mode"
   )
@@ -433,7 +476,7 @@ test("normal menu Paste puts the + register below the cursor line and leaves the
     vim.fn.setreg("+", { "pasted" }, "V")
     vim.cmd("normal! 1GVj\27")
     vim.api.nvim_win_set_cursor(0, { 3, 0 })
-    local paste = by_name(M.items({ ft = "lua", has_lsp = false, visual = false })).Paste
+    local paste = by_name(M.items({ has_lsp = false, visual = false })).Paste
     assert(paste, "Paste: item missing from the normal menu")
     paste.cmd()
     eq(

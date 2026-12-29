@@ -17,12 +17,115 @@ local GATED_METHODS = {
   "textDocument/codeAction",
 }
 
--- ctx = { ft = string, has_lsp = boolean, visual = boolean, supports = table|nil }, supports being a set of
--- the LSP methods some attached client supports (nil = none). Returns nvzone/menu's built-in tree menu
--- name for neo-tree, else a list of { name, cmd, rtxt } / separator items.
+-- { label, neo-tree command or a nested list }. nvzone/menu's own tree menu calls commands neo-tree lacks.
+local TREE_GROUPS = {
+  {
+    { "Open", "open" },
+    { "Open in Vertical Split", "open_vsplit" },
+    { "Open in Horizontal Split", "open_split" },
+    { "Open in New Tab", "open_tabnew" },
+  },
+  {
+    { "New File", "add" },
+    { "New Folder", "add_directory" },
+    { "Delete", "delete", hl = "ExRed" },
+    { "File Details", "show_file_details" },
+    { "Rename", "rename" },
+    { "Rename Basename", "rename_basename" },
+    { "Copy", "copy_to_clipboard" },
+    { "Cut", "cut_to_clipboard" },
+    { "Paste", "paste_from_clipboard" },
+  },
+  {
+    { "Toggle Hidden", "toggle_hidden" },
+    { "Refresh", "refresh" },
+    {
+      "Sort by...",
+      {
+        { "Created Date", "order_by_created" },
+        { "Diagnostic Severity", "order_by_diagnostics" },
+        { "Git Status", "order_by_git_status" },
+        { "Modified Date", "order_by_modified" },
+        { "Name", "order_by_name" },
+        { "Size", "order_by_size" },
+        { "Type", "order_by_type" },
+      },
+    },
+    { "Fuzzy Finder", "fuzzy_finder" },
+    { "Fuzzy Finder Directory", "fuzzy_finder_directory" },
+    { "Fuzzy Sorter", "fuzzy_sorter" },
+  },
+}
+
+local function shortest_keys(state)
+  local keys = {}
+  for key, mapping in vim.spairs(state.resolved_mappings) do
+    local shown = keys[mapping.text]
+    if not shown or #key < #shown then
+      keys[mapping.text] = key
+    end
+  end
+  return keys
+end
+
+local function tree_actions(state, keys, entries)
+  local items = {}
+  for _, entry in ipairs(entries) do
+    local label, command = entry[1], entry[2]
+    if type(command) == "table" then
+      table.insert(items, { name = label, items = tree_actions(state, keys, command) })
+    elseif state.commands[command] then
+      local function run()
+        state.config = {}
+        state.commands[command](state)
+      end
+      table.insert(items, { name = label, rtxt = keys[command], hl = entry.hl, cmd = vim.schedule_wrap(run) })
+    end
+  end
+  return items
+end
+
+local function path_action(state, name, run, hl)
+  local function run_on_path()
+    local node = state.tree:get_node()
+    if node.type ~= "message" then
+      run(node.path)
+    end
+  end
+  return { name = name, hl = hl, cmd = vim.schedule_wrap(run_on_path) }
+end
+
+local function copy_as(modifiers)
+  return function(path)
+    local text = vim.fn.fnamemodify(path, modifiers)
+    vim.fn.setreg('"', text)
+    vim.fn.setreg("+", text)
+  end
+end
+
+local function open_terminal(path)
+  local dir = vim.fn.isdirectory(path) == 1 and path or vim.fs.dirname(path)
+  Snacks.terminal.open(nil, { cwd = dir })
+end
+
+local function tree_items(state)
+  local keys, items = shortest_keys(state), {}
+  for _, group in ipairs(TREE_GROUPS) do
+    vim.list_extend(items, tree_actions(state, keys, group))
+    table.insert(items, separator())
+  end
+  table.insert(items, path_action(state, "Copy Absolute Path", copy_as(":p")))
+  table.insert(items, path_action(state, "Copy Relative Path", copy_as(":~:.")))
+  table.insert(items, path_action(state, "Open in Terminal", open_terminal, "ExBlue"))
+  return items
+end
+
+-- ctx = { tree = table|nil, has_lsp = boolean, visual = boolean, supports = table|nil }, tree being the clicked
+-- neo-tree window's state (nil = not a tree) and supports a set of the LSP methods some attached client supports
+-- (nil = none). Returns a list of { name, cmd, rtxt } / separator items.
 function M.items(ctx)
-  if ctx.ft == "neo-tree" then
-    return "neo-tree"
+  if ctx.tree then
+    return tree_items(ctx.tree)
   end
 
   local items = {}
@@ -113,9 +216,10 @@ function M.open_at_mouse(visual)
     vim.cmd([[exec "normal! \<RightMouse>"]])
   end
 
-  local buf = vim.api.nvim_win_get_buf(vim.fn.getmousepos().winid)
+  local win = vim.fn.getmousepos().winid
+  local buf = vim.api.nvim_win_get_buf(win)
   local ctx = {
-    ft = vim.bo[buf].filetype,
+    tree = vim.bo[buf].filetype == "neo-tree" and require("neo-tree.sources.manager").get_state_for_window(win) or nil,
     has_lsp = #vim.lsp.get_clients({ bufnr = buf }) > 0,
     visual = visual,
     supports = supported_methods(buf),
