@@ -10,6 +10,7 @@ import unittest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "localbin" / ".local" / "bin" / "lucion"
 OK, USAGE, NO_LEASE, BUSY = 0, 2, 3, 4
+NO_PID = object()
 
 
 class Lucion(unittest.TestCase):
@@ -19,13 +20,23 @@ class Lucion(unittest.TestCase):
         self.root = pathlib.Path(tmp.name)
         self.state = self.root / "state"
         self.lease = self.state / "lucion-lease.json"
+        self.processes = {}
+
+    def pid_of(self, session):
+        if session not in self.processes:
+            process = subprocess.Popen(["sleep", "300"])
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            self.processes[session] = process
+        return self.processes[session].pid
 
     def env(self, session, pid=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         env["LUCION_STATE_DIR"] = str(self.state)
         if session:
             env["CLAUDE_CODE_SESSION_ID"] = session
-            env["CLAUDE_PID"] = str(pid or os.getpid())
+            if pid is not NO_PID:
+                env["CLAUDE_PID"] = str(pid or self.pid_of(session))
         return env
 
     def lucion(self, session, *args, pid=None):
@@ -52,11 +63,11 @@ class Lucion(unittest.TestCase):
         self.assertIn("lucion acquire", text)
 
     def test_owner_is_permitted_and_another_session_is_not(self):
-        self.assertEqual(self.code("one", "acquire", "--for", "coin-pit simulator run"), OK)
+        self.assertEqual(self.code("one", "acquire", "--for", "iOS simulator run"), OK)
         self.assertEqual(self.code("one", "permit"), OK)
         code, text = self.lucion("two", "permit")
         self.assertEqual(code, BUSY)
-        self.assertIn("coin-pit simulator run", text)
+        self.assertIn("iOS simulator run", text)
 
     def test_second_session_cannot_acquire_or_release(self):
         self.lucion("one", "acquire")
@@ -91,6 +102,69 @@ class Lucion(unittest.TestCase):
         self.edit_lease(expires_at=time.time() + 5)
         self.assertEqual(self.code("one", "permit"), OK)
         self.assertGreater(json.loads(self.lease.read_text())["expires_at"], time.time() + 590)
+
+    def test_use_does_not_renew_a_persons_lease(self):
+        self.lucion(None, "acquire")
+        before = self.lease.read_text()
+        self.assertEqual(self.code(None, "permit"), OK)
+        self.assertEqual(self.code("one", "permit"), BUSY)
+        self.assertEqual(self.lease.read_text(), before)
+
+    def test_help_says_whose_lease_use_renews(self):
+        text = " ".join(self.lucion(None, "--help")[1].split())
+        self.assertIn("a session's lease is renewed by each ssh use; a person's lasts for its --ttl", text)
+
+    def test_help_gives_an_example_purpose(self):
+        self.assertIn('--for "iOS simulator run"', self.lucion(None, "--help")[1])
+
+    def test_runs_under_the_system_python(self):
+        self.assertEqual(SCRIPT.read_text().splitlines()[0], "#!/usr/bin/python")
+
+    def test_a_session_keeps_its_lease_when_its_id_changes(self):
+        for command in ("permit", "acquire"):
+            with self.subTest(command=command):
+                self.lucion("before", "acquire", pid=os.getpid())
+                self.assertEqual(self.code("after", command, pid=os.getpid()), OK)
+                self.assertEqual(json.loads(self.lease.read_text())["owner"], "after")
+                self.assertEqual(self.code("after", "release", pid=os.getpid()), OK)
+        self.lucion("before", "acquire", pid=os.getpid())
+        self.assertEqual(self.code("after", "release", pid=os.getpid()), OK)
+        self.assertFalse(self.lease.exists())
+
+    def test_a_session_without_a_pid_never_takes_a_persons_lease(self):
+        self.lucion(None, "acquire")
+        for command in ("permit", "acquire", "release"):
+            with self.subTest(command=command):
+                self.assertEqual(self.code("one", command, pid=NO_PID), BUSY)
+
+    def test_lease_of_the_wrong_shape_is_free(self):
+        self.lucion("one", "acquire")
+        good = json.loads(self.lease.read_text())
+        shapes = [{}, [], None, "lease", 7]
+        shapes += [{k: v for k, v in good.items() if k != key} for key in good]
+        shapes += [{**good, key: []} for key in good]
+        for shape in shapes:
+            with self.subTest(shape=shape):
+                self.lease.write_text(json.dumps(shape))
+                self.assertEqual(self.lucion("two", "status"), (OK, "lucion is free\n"))
+                self.assertEqual(self.code("two", "permit"), NO_LEASE)
+                self.assertEqual(self.code("two", "release"), OK)
+                self.lease.write_text(json.dumps(shape))
+                self.assertEqual(self.code("two", "acquire"), OK)
+                self.assertEqual(self.code("two", "release"), OK)
+
+    def test_acquire_again_keeps_what_was_not_passed(self):
+        def kept(*args):
+            self.assertEqual(self.code("one", "acquire", *args), OK)
+            lease = json.loads(self.lease.read_text())
+            return lease["purpose"], lease["ttl"]
+
+        self.assertEqual(kept(), ("", 1800))
+        self.assertEqual(kept("--for", "signing test", "--ttl", "600"), ("signing test", 600))
+        self.assertEqual(kept(), ("signing test", 600))
+        self.assertEqual(kept("--ttl", "900"), ("signing test", 900))
+        self.assertEqual(kept("--for", "other"), ("other", 900))
+        self.assertEqual(kept("--for", ""), ("", 900))
 
     def test_refused_use_does_not_renew_the_lease(self):
         self.lucion("one", "acquire")
@@ -148,29 +222,35 @@ class Lucion(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.code("one", *args), USAGE)
 
-    def test_ssh_refuses_before_it_connects(self):
+    def ssh(self, session, command=SCRIPT):
         config = self.root / "ssh_config"
+        reached = self.root / "reached"
+        reached.unlink(missing_ok=True)
         config.write_text(
-            f'Match originalhost lucion exec "! {SCRIPT} permit"\n'
+            f'Match originalhost lucion exec "[ $CLAUDE_CODE_SESSION_ID ] && ! {command} permit"\n'
             "    ProxyCommand false\n    ControlPath none\n\n"
-            "Host lucion\n    HostName 127.0.0.1\n    ProxyCommand echo reached >&2\n"
+            f"Host lucion\n    HostName 127.0.0.1\n    ProxyCommand touch {reached}\n"
         )
+        run = subprocess.run(
+            ["ssh", "-F", str(config), "-o", "BatchMode=yes", "lucion", "true"],
+            env=self.env(session),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return reached.exists(), run.stderr
 
-        def ssh(session):
-            run = subprocess.run(
-                ["ssh", "-F", str(config), "-o", "BatchMode=yes", "lucion", "true"],
-                env=self.env(session),
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            return run.stderr
-
+    def test_ssh_refuses_before_it_connects(self):
         self.lucion("one", "acquire")
-        self.assertIn("reached", ssh("one"))
-        refused = ssh("two")
-        self.assertNotIn("reached", refused)
-        self.assertIn("reserved", refused)
+        self.assertTrue(self.ssh("one")[0])
+        reached, errors = self.ssh("two")
+        self.assertFalse(reached)
+        self.assertIn("reserved", errors)
+
+    def test_ssh_without_the_command_lets_only_a_person_through(self):
+        missing = self.root / "lucion"
+        self.assertTrue(self.ssh(None, missing)[0])
+        self.assertFalse(self.ssh("one", missing)[0])
 
 
 if __name__ == "__main__":

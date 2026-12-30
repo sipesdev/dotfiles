@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/python
 import argparse
 import contextlib
 import fcntl
@@ -14,16 +14,18 @@ GUARD = STATE / "lucion-lease.lock"
 PERSON = "a person in a terminal"
 OK, NO_LEASE, BUSY = 0, 3, 4
 POLL_SECONDS = 0.5
+DEFAULT_TTL = 1800
 USAGE = """\
 Reserve the MacBook lucion, so one Claude session uses it at a time.
 
-  lucion acquire --for "coin-pit simulator run" --wait 540
+  lucion acquire --for "iOS simulator run" --wait 540
   ssh lucion ...
   lucion release
 
-ssh, scp and rsync to lucion refuse a Claude session that does not hold the lease, and each use
-renews it. A lease ends on release, when its session ends, or when its time runs out. A person in a
-terminal is never refused and may release any lease."""
+ssh, scp and rsync to lucion refuse a Claude session that does not hold the lease. A lease ends on
+release, when its session ends, or when its time runs out: a session's lease is renewed by each ssh
+use; a person's lasts for its --ttl. A person in a terminal is never refused and may release any
+lease."""
 
 
 def caller():
@@ -43,8 +45,24 @@ def live_lease():
         lease = json.loads(LEASE.read_text())
     except (OSError, ValueError):
         return None
-    session_ended = lease["pid"] and not pathlib.Path("/proc", lease["pid"]).exists()
-    return None if session_ended or lease["expires_at"] <= time.time() else lease
+    match lease:
+        case {
+            "owner": str(),
+            "folder": str(),
+            "purpose": str(),
+            "ttl": int(),
+            "pid": str() | None as pid,
+            "expires_at": int() | float() as expires_at,
+        }:
+            session_ended = pid and not pathlib.Path("/proc", pid).exists()
+            return None if session_ended or expires_at <= time.time() else lease
+    return None
+
+
+def is_callers(lease):
+    pid = os.environ.get("CLAUDE_PID")
+    same_process = caller() != PERSON and pid and lease["pid"] == pid
+    return lease["owner"] == caller() or bool(same_process)
 
 
 def save(lease):
@@ -54,7 +72,8 @@ def save(lease):
 
 
 def renewed(lease):
-    return {**lease, "pid": os.environ.get("CLAUDE_PID"), "expires_at": time.time() + lease["ttl"]}
+    pid = os.environ.get("CLAUDE_PID")
+    return {**lease, "owner": caller(), "pid": pid, "expires_at": time.time() + lease["ttl"]}
 
 
 def describe(lease):
@@ -76,9 +95,14 @@ def acquire(args):
     while True:
         with guarded():
             lease = live_lease()
-            if not lease or lease["owner"] == caller():
+            if not lease or is_callers(lease):
+                given = {"purpose": args.purpose, "ttl": args.ttl}
                 mine = renewed(
-                    {"owner": caller(), "folder": os.getcwd(), "purpose": args.purpose, "ttl": args.ttl}
+                    {
+                        **(lease or {"purpose": "", "ttl": DEFAULT_TTL}),
+                        **{key: value for key, value in given.items() if value is not None},
+                        "folder": os.getcwd(),
+                    }
                 )
                 save(mine)
                 print(describe(mine))
@@ -91,7 +115,7 @@ def acquire(args):
 def release(_):
     with guarded():
         lease = live_lease()
-        if lease and caller() not in (lease["owner"], PERSON):
+        if lease and caller() != PERSON and not is_callers(lease):
             return refuse(lease)
         LEASE.unlink(missing_ok=True)
     print("lucion is free")
@@ -109,7 +133,7 @@ def permit(_):
         return OK
     with guarded():
         lease = live_lease()
-        if lease and lease["owner"] == caller():
+        if lease and is_callers(lease):
             save(renewed(lease))
             return OK
     return refuse(lease)
@@ -131,11 +155,9 @@ def main():
     )
     commands = parser.add_subparsers(required=True, metavar="command")
     take = commands.add_parser("acquire", help="reserve it, or renew your own lease")
-    take.add_argument("--for", dest="purpose", default="", help="shown to the sessions that wait")
+    take.add_argument("--for", dest="purpose", help="shown to the sessions that wait")
     take.add_argument("--wait", type=seconds(0, 3600), default=0, help="seconds to wait for it (default 0)")
-    take.add_argument(
-        "--ttl", type=seconds(60, 7200), default=1800, help="seconds it lasts after the last use (default 1800)"
-    )
+    take.add_argument("--ttl", type=seconds(60, 7200), help=f"seconds it lasts (default {DEFAULT_TTL})")
     take.set_defaults(run=acquire)
     commands.add_parser("release", help="hand it back").set_defaults(run=release)
     commands.add_parser("status", help="show who holds it").set_defaults(run=status)
