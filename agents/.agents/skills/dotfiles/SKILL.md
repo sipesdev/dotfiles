@@ -50,7 +50,8 @@ lives in `*.js` models tested by `make test`.
 `~/.local/bin` (stowed from `localbin/`): `backlight` (the ONLY backlight
 writer), `bluetooth-power`, `autobrightness`, `network-probe`, `archwiki`
 (offline Arch Wiki search), `agent` (launch the default coding agent),
-`agent-crash`, `crash-watch`, `agent-usage-update` plus per-agent collectors.
+`agent-crash`, `crash-watch`, `agent-usage-update` plus per-agent collectors,
+`lucion` (reserve the MacBook before using it over ssh).
 
 ## Hard rules
 

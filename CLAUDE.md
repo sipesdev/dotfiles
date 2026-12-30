@@ -425,6 +425,20 @@ pure lives in `lua/user/` (`menu.lua` builds the right-click items, `herdr.lua` 
   refuses versions as old as `kitty(0.4)`. Rebuilt whenever the package or the copy changes; if the swap
   fails it warns and runs stock herdr. A running herdr server keeps its old name until it is restarted or
   handed off (`herdr server live-handoff --import-exe ~/.local/share/herdr-kitty/herdr`).
+- `lucion` — one Claude session at a time on the MacBook `lucion`: `acquire [--for ..] [--wait N] [--ttl N]`,
+  `release`, `status`. The lease is `~/.local/state/claude/lucion-lease.json`; it belongs to
+  `CLAUDE_CODE_SESSION_ID` (subagents share it), is renewed by each ssh use, and is free once released, unused
+  for its TTL (default 30 min) or its session's process is gone. A command that runs longer than the TTL needs
+  a longer `--ttl`. The untracked `~/.ssh/config` enforces it for ssh, scp and rsync with this block above
+  `Host lucion`; `Match exec` is evaluated even when a shared connection is open, which a `ProxyCommand` check
+  is not:
+
+      Match originalhost lucion exec "! ~/.local/bin/lucion permit"
+          ProxyCommand false
+          ControlPath none
+
+  Exit 3 = not reserved, 4 = reserved by someone else. Callers without a session ID (a person in a terminal)
+  always pass and may release any lease. Tested by `tests/agents/test_lucion.py`.
 - `web2app`, `web2app-remove`.
 
 ## Shell (`shell/`) — agent workspace layouts
